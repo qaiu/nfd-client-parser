@@ -1,15 +1,101 @@
 # NFD Client
 
-开源的网盘分享链接下载客户端：粘贴分享链接 → 列出文件 → 多线程下载，支持进度、暂停、继续、断点续传和直链过期自动重新解析。
+[![Release](https://img.shields.io/github/v/release/qaiu/nfd-client-parser)](https://github.com/qaiu/nfd-client-parser/releases/latest)
+[![CI](https://github.com/qaiu/nfd-client-parser/actions/workflows/build.yml/badge.svg)](https://github.com/qaiu/nfd-client-parser/actions/workflows/build.yml)
+[![License: MIT](https://img.shields.io/github/license/qaiu/nfd-client-parser)](LICENSE)
+[![Java](https://img.shields.io/badge/Java-17%2B-blue)](https://www.oracle.com/java/technologies/downloads/)
+[![parser](https://img.shields.io/badge/parser-10.2.6-1e88e5)](https://central.sonatype.com/artifact/cn.qaiu/parser/10.2.6)
+[![Downloads](https://img.shields.io/github/downloads/qaiu/nfd-client-parser/total)](https://github.com/qaiu/nfd-client-parser/releases)
+[![Stars](https://img.shields.io/github/stars/qaiu/nfd-client-parser)](https://github.com/qaiu/nfd-client-parser/stargazers)
+
+[![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84)](https://github.com/qaiu/nfd-client-parser/releases/tag/v0.3.6)
+[![Windows](https://img.shields.io/badge/Windows-x64-0078D6)](https://github.com/qaiu/nfd-client-parser/releases/tag/v0.3.6)
+[![macOS](https://img.shields.io/badge/macOS-arm64%20%7C%20x64-000000)](https://github.com/qaiu/nfd-client-parser/releases/tag/v0.3.6)
+[![Linux](https://img.shields.io/badge/Linux-x64%20%7C%20arm64-FCC624)](https://github.com/qaiu/nfd-client-parser/releases/tag/v0.3.6)
+[![iOS](https://img.shields.io/badge/iOS-planned-lightgrey)](#ios-接入计划)
+
+开源的网盘分享链接解析下载器：在你自己的电脑或手机上，粘贴分享链接 → 列出文件 → 多线程下载。支持进度、暂停、继续、断点续传，以及直链过期后自动重新解析。
+
+当前正式版是 [v0.3.6](https://github.com/qaiu/nfd-client-parser/releases/tag/v0.3.6)（内置 `cn.qaiu:parser:10.2.6`），已提供 Android、Windows、macOS、Linux 安装包。
 
 - **桌面端**（Windows / Linux / macOS）：JavaFX，进程内直接调用 Maven Central 上的 `cn.qaiu:parser:10.2.6`，安装包自带 Java 运行时。
-- **Android 端**：Kotlin + Compose 界面。解析和下载由运行在 **Termux 默认 OpenJDK** 上的守护进程完成，守护进程同样使用标准的 `cn.qaiu:parser:10.2.6`，不再使用停在 10.2.5 的 `parser-android`。
+- **Android 端**：Kotlin + Compose 界面，系统最低 Android 8.0（API 26）。提供两种安装包：
+  - **内置解析版**：打开即可在本机解析下载，无需另装 Termux（ARM64 / x86_64）。详见 [Android 内置解析版](android/runtime/README.md)。
+  - **Termux 版**：解析和下载由运行在 **Termux 默认 OpenJDK** 上的守护进程完成，同样使用标准的 `cn.qaiu:parser:10.2.6`，不再使用停在 10.2.5 的 `parser-android`。
 
 所有解析都在用户自己的设备上完成，不调用、不依赖任何线上 NFD 服务；仓库和安装包里没有任何账号、Cookie 或 Token。
 
+## 服务端解析受限时，用客户端在本地解析
+
+开源服务端（[netdisk-fast-download](https://github.com/qaiu/netdisk-fast-download) 及基于它的公益解析站）是把分享链接送到服务器上解析的。当服务端出口 IP 被风控、部分接口被拦，或加密分享解析失败时，可以改用本客户端：解析和下载都在你自己的电脑或手机上直接完成，不经过受限的服务端出口。
+
+客户端覆盖当前已发布的 Android、Windows、macOS、Linux，使用同一套开源 parser。把分享链接贴进客户端即可列出文件并下载。
+
+## 支持的平台
+
+正式安装包发布在 [Releases](https://github.com/qaiu/nfd-client-parser/releases)。下表以当前正式版 [v0.3.6](https://github.com/qaiu/nfd-client-parser/releases/tag/v0.3.6) 的实际资产为准，后续版本仍在同一页面获取。
+
+| 平台 | 状态 | v0.3.6 安装包 |
+| --- | --- | --- |
+| Android 内置解析版 | 已发布 | [arm64-v8a APK](https://github.com/qaiu/nfd-client-parser/releases/download/v0.3.6/nfd-android-embedded-0.3.6-arm64-v8a.apk)、[x86_64 APK](https://github.com/qaiu/nfd-client-parser/releases/download/v0.3.6/nfd-android-embedded-0.3.6-x86_64.apk)；对应运行时源码见 [nfd-android-runtime-source.tar](https://github.com/qaiu/nfd-client-parser/releases/download/v0.3.6/nfd-android-runtime-source.tar) |
+| Android Termux 版 | 已发布 | [arm64-v8a](https://github.com/qaiu/nfd-client-parser/releases/download/v0.3.6/nfd-android-0.3.6-arm64-v8a.apk)、[armeabi-v7a](https://github.com/qaiu/nfd-client-parser/releases/download/v0.3.6/nfd-android-0.3.6-armeabi-v7a.apk)、[x86_64](https://github.com/qaiu/nfd-client-parser/releases/download/v0.3.6/nfd-android-0.3.6-x86_64.apk)、[x86](https://github.com/qaiu/nfd-client-parser/releases/download/v0.3.6/nfd-android-0.3.6-x86.apk)、[universal](https://github.com/qaiu/nfd-client-parser/releases/download/v0.3.6/nfd-android-0.3.6-universal.apk)；守护进程包 [nfd-termux-daemon-0.3.6.tar.gz](https://github.com/qaiu/nfd-client-parser/releases/download/v0.3.6/nfd-termux-daemon-0.3.6.tar.gz)（App 内已内置） |
+| Windows | 已发布（x64；Windows on Arm 请用 x64 包） | [zip 便携包](https://github.com/qaiu/nfd-client-parser/releases/download/v0.3.6/NFDClient-0.3.6-windows-x64.zip)、[msi 安装包](https://github.com/qaiu/nfd-client-parser/releases/download/v0.3.6/NFDClient-0.3.6-windows-x64.msi) |
+| macOS | 已发布（Apple Silicon / Intel） | [arm64 dmg](https://github.com/qaiu/nfd-client-parser/releases/download/v0.3.6/NFDClient-0.3.6-macos-arm64.dmg) / [zip](https://github.com/qaiu/nfd-client-parser/releases/download/v0.3.6/NFDClient-0.3.6-macos-arm64.zip)、[x64 dmg](https://github.com/qaiu/nfd-client-parser/releases/download/v0.3.6/NFDClient-0.3.6-macos-x64.dmg) / [zip](https://github.com/qaiu/nfd-client-parser/releases/download/v0.3.6/NFDClient-0.3.6-macos-x64.zip) |
+| Linux | 已发布（x64 / arm64） | [x64 tar.gz](https://github.com/qaiu/nfd-client-parser/releases/download/v0.3.6/NFDClient-0.3.6-linux-x64.tar.gz) / [deb](https://github.com/qaiu/nfd-client-parser/releases/download/v0.3.6/NFDClient-0.3.6-linux-x64.deb)、[arm64 tar.gz](https://github.com/qaiu/nfd-client-parser/releases/download/v0.3.6/NFDClient-0.3.6-linux-arm64.tar.gz) / [deb](https://github.com/qaiu/nfd-client-parser/releases/download/v0.3.6/NFDClient-0.3.6-linux-arm64.deb) |
+| iOS | 计划中，尚未发布 | 目前没有可下载的 iOS 客户端，见下方说明 |
+
+校验文件：[SHA256SUMS.txt](https://github.com/qaiu/nfd-client-parser/releases/download/v0.3.6/SHA256SUMS.txt)。
+
+### iOS 接入计划
+
+iOS 本地客户端**尚未发布**，平台接入仍在规划中。本仓库目前没有 iOS 工程、Issue 或可安装包，也没有确定的版本号或发布时间。
+
+后续若接入，可能需要另找可行路径，例如以后的原生客户端，或将已经作为 Maven 库发布的 [`cn.qaiu:parser`](https://central.sonatype.com/artifact/cn.qaiu/parser/10.2.6) 以库形式接入其他应用。App Store 审核和后台下载限制也会影响具体方案，目前这些都还没有落地实现。
+
+眼下请使用已发布的 Android、Windows、macOS 或 Linux 客户端。
+
+## 支持的网盘
+
+客户端识别并解析分享链接的能力来自内置的 `cn.qaiu:parser:10.2.6`（与开源服务端同一套解析器）。下列名称与类型标识对照 parser 的 `PanDomainTemplate`，并已核对其对应的解析实现；实际能否解析还取决于分享是否有效，以及网盘本身的策略。
+
+**云盘与分享：**
+
+- 蓝奏云（`lz`）
+- 蓝奏云优享（`iz`）
+- 小飞机网盘（`fj`）
+- 123 网盘（`ye`）
+- 夸克网盘（`qk`）
+- UC 网盘（`uc`）
+- 城通网盘（`ct`，目录分享为 `ctd`）
+- 移动云空间（`ec`）
+- 亿方云（`fc`）
+- 文叔叔（`ws`）
+- 联想乐云（`le`）
+- QQ 邮箱云盘（`qqw`）
+- QQ 邮箱中转站（`qq`）
+- QQ 闪传（`qqsc`）
+- 永硕 E 盘（`ys`）
+- 飞书云盘（`fs`）
+- WPS 云文档（`pwps`）
+- 奶牛快传（`cow`）
+- Cloudreve 自建网盘（`ce`）
+
+**国际网盘：** OneDrive（`pod`）、Google Drive（`pgd`）、iCloud（`pic`）、Dropbox（`pdb`）
+
+**音乐分享（parser 中带有实现；上游服务端已不再维护这类工具，效果可能滞后）：** 网易云音乐（`mnes` / `mne`）、QQ 音乐（`mqqs` / `mqq`）、酷狗音乐（`mkgs` / `mkgs2` / `mkg`）、酷我音乐（`mkws`）
+
+部分网盘需要在客户端「设置 → 网盘账号」中填写登录信息后才能下载：夸克、UC 的 Cookie，123 网盘的 Token 或账号密码，蓝奏云优享和小飞机的账号密码，城通的 `refresh_token`。夸克、UC、123 在桌面端和 Android 上还支持网页登录。
+
+未列入上面的类型中：可道云（`kd`）、咪咕音乐（`mmgs`）在 parser 里仍是占位实现；115 网盘（`p115`）和微雨云存储（`pvyy`）在上游开源项目中已标记为失效或不再推荐。百度、迅雷、天翼、移动云盘、联通云盘等属于[专业版](https://189.qaiu.top)能力，不在本开源客户端的 parser 范围内。
+
 ## 目录
 
+- [服务端解析受限时，用客户端在本地解析](#服务端解析受限时用客户端在本地解析)
+- [支持的平台](#支持的平台)
+- [iOS 接入计划](#ios-接入计划)
+- [支持的网盘](#支持的网盘)
 - [下载安装](#下载安装)
+- [安装与签名注意](#安装与签名注意)
 - [架构与产物矩阵](#架构与产物矩阵)
 - [Android + Termux 使用说明](#android--termux-使用说明)
 - [Android 内置解析版](android/runtime/README.md)
@@ -20,14 +106,17 @@
 
 ## 下载安装
 
-正式版本在 [Releases](https://github.com/qaiu/nfd-client-parser/releases)。每个 PR 和 `main` 的构建也会在 Actions 运行页面的 **Artifacts** 里提供同样的文件（需要登录 GitHub 才能下载）。
+正式版本在 [Releases](https://github.com/qaiu/nfd-client-parser/releases)，当前最新是 [v0.3.6](https://github.com/qaiu/nfd-client-parser/releases/tag/v0.3.6)。每个 PR 和 `main` 的构建也会在 Actions 运行页面的 **Artifacts** 里提供同样的文件（需要登录 GitHub 才能下载）。
 
 | 文件 | 用途 |
 | --- | --- |
-| `nfd-android-<版本>-arm64-v8a.apk` | 绝大多数 Android 手机（64 位 ARM） |
-| `nfd-android-<版本>-armeabi-v7a.apk` | 32 位 ARM 旧手机 |
-| `nfd-android-<版本>-x86_64.apk` / `-x86.apk` | 模拟器、少数 x86 平板 |
-| `nfd-android-<版本>-universal.apk` | 不确定 CPU 时用这个，包含全部 ABI |
+| `nfd-android-embedded-<版本>-arm64-v8a.apk` | Android 内置解析版，绝大多数 ARM64 手机，无需另装 Termux |
+| `nfd-android-embedded-<版本>-x86_64.apk` | Android 内置解析版，x86_64 设备 / 模拟器 |
+| `nfd-android-runtime-source.tar` | 内置版运行时对应源码（公开分发内置版时一并提供） |
+| `nfd-android-<版本>-arm64-v8a.apk` | Android Termux 版，绝大多数 Android 手机（64 位 ARM） |
+| `nfd-android-<版本>-armeabi-v7a.apk` | Android Termux 版，32 位 ARM 旧手机 |
+| `nfd-android-<版本>-x86_64.apk` / `-x86.apk` | Android Termux 版，模拟器、少数 x86 平板 |
+| `nfd-android-<版本>-universal.apk` | Android Termux 版，不确定 CPU 时用这个，包含全部 ABI |
 | `nfd-termux-daemon-<版本>.tar.gz` | Termux 守护进程。APK 里已内置，单独下载只用于手动安装 |
 | `NFDClient-<版本>-windows-x64.zip` / `.msi` | Windows 10/11 x64；Windows on Arm 也用这个（x64 仿真） |
 | `NFDClient-<版本>-linux-x64.tar.gz` / `.deb` | Linux x86_64 |
@@ -36,7 +125,14 @@
 | `NFDClient-<版本>-macos-x64.dmg` / `.zip` | Intel Mac |
 | `SHA256SUMS.txt` | 所有文件的 SHA-256（仅 Release 中提供） |
 
-PR 构建的 Artifacts 按平台分组：`android-apks`、`termux-daemon`、`desktop-windows-x64`、`desktop-linux-x64`、`desktop-linux-arm64`、`desktop-macos-arm64`、`desktop-macos-x64`。
+PR 和 `main` 构建的 Artifacts 按平台分组：`android-apks`、`termux-daemon`、`desktop-windows-x64`、`desktop-linux-x64`、`desktop-linux-arm64`、`desktop-macos-arm64`、`desktop-macos-x64`。内置解析版由单独的 [Embedded Android runtime](https://github.com/qaiu/nfd-client-parser/actions/workflows/embedded-android.yml) 工作流构建，Artifacts 名为 `embedded-android-<abi>` 和 `embedded-android-source`。
+
+## 安装与签名注意
+
+- **Android 正式签名**：v0.3.6 的 Android APK 使用正式发布签名。如果手机上还装着调试签名的旧版（包括 v0.3.5 及更早版本），需要先卸载再安装；两种签名不能互相覆盖。卸载前请保存已下载的文件和应用数据。
+- **内置版与 Termux 版**：二者使用同一应用 ID，切换时也需要安装签名一致的包，并注意各自的守护进程数据仍留在原来的存储位置。
+- **macOS / Windows 桌面包仍未签名**：macOS 也没有公证。首次打开需要手动放行（见[桌面端使用说明](#桌面端使用说明)）。
+- **Windows on Arm**：没有原生 arm64 包，请使用 windows-x64 包，由系统以 x64 仿真运行。
 
 ## 架构与产物矩阵
 
