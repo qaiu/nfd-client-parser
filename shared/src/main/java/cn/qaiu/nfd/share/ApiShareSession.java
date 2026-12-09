@@ -278,10 +278,11 @@ public final class ApiShareSession implements ShareBrowser {
                 return null;
             }
         }
-        if (!lower.contains("/d/") && !lower.contains("/f/")) {
-            detail = "该行的下载链接不是 /d 或 /f 形式：" + snippet(pathOf(url));
+        if (isMetadataRoute(lower)) {
+            detail = "该行的下载链接指向接口地址而不是文件：" + snippet(pathOf(url));
             return null;
         }
+        // /d, /f and /v2/redirectUrl/<type>/<key> all answer with a redirect that carries the direct link.
         HttpURLConnection connection = null;
         try {
             connection = connect(url);
@@ -296,18 +297,18 @@ public final class ApiShareSession implements ShareBrowser {
                 if (location != null && location.startsWith("/")) {
                     return ApiSettings.base() + location;
                 }
-                detail = "/d 返回 " + code + "，Location 不是直链";
+                detail = "下载路由返回 " + code + "，Location 不是直链";
                 return null;
             }
             // Some deployments answer with JSON instead of a redirect; accept that shape too.
             String body = read(code >= 400 ? connection.getErrorStream() : connection.getInputStream());
             String direct = directLinkOf(body);
             if (direct == null) {
-                detail = "/d 返回 HTTP " + code + " " + snippet(body);
+                detail = "下载路由返回 HTTP " + code + " " + snippet(body);
             }
             return direct;
         } catch (IOException ex) {
-            detail = "/d 请求失败：" + ex.getClass().getSimpleName();
+            detail = "下载路由请求失败：" + ex.getClass().getSimpleName();
             return null;
         } finally {
             if (connection != null) {
@@ -316,19 +317,24 @@ public final class ApiShareSession implements ShareBrowser {
         }
     }
 
+    /** {@code /v2/linkInfo} and friends describe the share; they never serve a file. */
+    private static boolean isMetadataRoute(String url) {
+        for (String route : List.of("/v2/linkinfo", "/v2/getfilelist", "/v2/statisticsinfo", "/v2/view/", "/v2/check")) {
+            if (url.contains(route)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
      * Second attempt that asks the JSON endpoint for the same file key, for deployments where the
      * {@code /d/{type}/{key}} route needs more than the API key header (for example a password).
      */
     private String parseByKey(String parserUrl) {
         String path = pathOf(parserUrl);
-        int marker = Math.max(path.indexOf("/d/"), path.indexOf("/f/"));
-        if (marker < 0) {
-            return null;
-        }
-        String rest = path.substring(marker + 3);
-        String[] parts = rest.split("/");
-        if (parts.length != 2 || parts[0].isBlank() || parts[1].isBlank()) {
+        String[] parts = typeAndKeyOf(path);
+        if (parts == null) {
             return null;
         }
         String jsonPath = "/json/" + parts[0] + "/" + parts[1];
@@ -338,6 +344,28 @@ public final class ApiShareSession implements ShareBrowser {
             detail = (detail.isBlank() ? "" : detail + "；") + "/json 失败：" + snippet(ex.getMessage());
             return null;
         }
+    }
+
+    /**
+     * Takes the {@code <type>/<key>} pair out of every link shape the API hands out:
+     * {@code /d/lz/x}, {@code /f/lz/x} and {@code /v2/redirectUrl/p139/x}.
+     */
+    private static String[] typeAndKeyOf(String path) {
+        if (path == null || path.isBlank()) {
+            return null;
+        }
+        for (String marker : List.of("/v2/redirecturl/", "/d/", "/f/")) {
+            int index = path.toLowerCase(Locale.ROOT).indexOf(marker);
+            if (index < 0) {
+                continue;
+            }
+            String rest = path.substring(index + marker.length());
+            String[] parts = rest.split("/");
+            if (parts.length == 2 && !parts[0].isBlank() && !parts[1].isBlank()) {
+                return new String[] {parts[0], parts[1]};
+            }
+        }
+        return null;
     }
 
     /** One-line, length-capped form of a server body so error text stays readable in the task list. */
@@ -641,6 +669,7 @@ public final class ApiShareSession implements ShareBrowser {
             case "ali", "alipan" -> "https://www.alipan.com/";
             case "cow" -> "https://cowtransfer.com/";
             case "pcx" -> "https://pan-yz.chaoxing.com/";
+            case "p139", "139", "cmcc" -> "https://yun.139.com/";
             default -> null;
         };
     }

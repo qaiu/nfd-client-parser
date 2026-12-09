@@ -251,6 +251,54 @@ class ApiShareSessionTest {
         assertEquals("https://fj.example/", link.headers().get("Referer"));
     }
 
+    @Test
+    void followsTheRedirectUrlRouteUsedByMobileCloud() {
+        server.removeContext("/v2/linkInfo");
+        server.createContext("/v2/linkInfo", exchange -> {
+            record(exchange);
+            send(exchange, 200, "{\"code\":200,\"success\":true,\"data\":{\"shareLinkInfo\":"
+                    + "{\"panName\":\"移动云盘\",\"type\":\"p139\",\"shareKey\":\"2zwSdmVHnC539\"}}}");
+        });
+        server.createContext("/v2/redirectUrl/", exchange -> {
+            record(exchange);
+            String query = exchange.getRequestURI().getQuery();
+            if (query == null || !query.contains("token=" + KEY)) {
+                send(exchange, 401, "{\"code\":500,\"success\":false,\"msg\":\"未提供API Key\"}");
+                return;
+            }
+            exchange.getResponseHeaders().add("Location", "https://cdn.example.com/movie.mkv");
+            exchange.sendResponseHeaders(302, -1);
+            exchange.close();
+        });
+
+        ApiShareSession session = ApiShareSession.open("https://yun.139.com/shareweb/#/w/i/2zwSdmVHnC539", null);
+        ShareSession.Entry row = new ShareSession.Entry("movie.mkv", "9", "mkv", 10, "10 B",
+                "http://127.0.0.1:" + server.getAddress().getPort() + "/v2/redirectUrl/p139/wqRPQ3?token=" + KEY, false);
+
+        ShareSession.DirectLink link = session.resolve(row);
+        assertEquals("https://cdn.example.com/movie.mkv", link.url());
+        assertEquals("https://yun.139.com/", link.headers().get("Referer"));
+    }
+
+    @Test
+    void fallsBackToTheJsonKeyRouteForRedirectUrls() {
+        server.createContext("/v2/redirectUrl/", exchange -> {
+            record(exchange);
+            send(exchange, 500, "{\"code\":500,\"success\":false,\"msg\":\"解析失败\"}");
+        });
+        server.createContext("/json/p139/wqRPQ3", exchange -> {
+            record(exchange);
+            send(exchange, 200, "{\"code\":200,\"success\":true,\"data\":{\"directLink\":"
+                    + "\"https://cdn.example.com/by-key.mkv\"}}");
+        });
+
+        ApiShareSession session = ApiShareSession.open("https://yun.139.com/shareweb/#/w/i/2zwSdmVHnC539", null);
+        ShareSession.Entry row = new ShareSession.Entry("movie.mkv", "9", "mkv", 10, "10 B",
+                "http://127.0.0.1:" + server.getAddress().getPort() + "/v2/redirectUrl/p139/wqRPQ3?token=" + KEY, false);
+
+        assertEquals("https://cdn.example.com/by-key.mkv", session.resolve(row).url());
+    }
+
     private void record(HttpExchange exchange) {
         requested.add(exchange.getRequestURI().toString());
         String key = exchange.getRequestHeaders().getFirst("X-API-Key");
