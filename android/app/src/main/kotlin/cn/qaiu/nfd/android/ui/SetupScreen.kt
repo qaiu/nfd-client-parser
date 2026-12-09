@@ -115,6 +115,7 @@ fun SetupScreen(
 
         if (state.connection is Connection.Online) {
             DownloadSettings(state, viewModel, pickFolder)
+            ApiSettings(state, viewModel)
         }
         AuthSettings(state, viewModel)
 
@@ -357,6 +358,77 @@ private fun DownloadSettings(state: UiState, viewModel: MainViewModel, pickFolde
         Text("每个任务 ${connections.roundToInt()} 个连接（部分网盘限制并发，失败时可调低）", style = MaterialTheme.typography.bodySmall)
         Slider(value = connections, onValueChange = { connections = it }, valueRange = 1f..16f, steps = 14)
         Button(onClick = { viewModel.updateSettings(concurrent.roundToInt(), connections.roundToInt()) }) { Text("保存") }
+    }
+}
+
+@Composable
+private fun ApiSettings(state: UiState, viewModel: MainViewModel) {
+    val settings = state.settings ?: return
+    var editing by remember { mutableStateOf(false) }
+    var key by remember { mutableStateOf("") }
+    var enabled by remember(settings.apiMode) { mutableStateOf(settings.apiMode) }
+    Step("在线解析（189 API）", done = null) {
+        Text(
+            "用自己的 API Key 通过 189.qaiu.top 解析分享链接，适合本机解析器不支持或较慢的网盘。" +
+                "开启后分享链接会提交给该服务；目录列表和链接详情不消耗额度，每次解析文件消耗 1 次。",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Switch(
+                checked = enabled,
+                onCheckedChange = { checked ->
+                    enabled = checked
+                    viewModel.updateApiSettings(checked, null)
+                },
+            )
+            Text(
+                if (settings.apiKeySet) "已配置 Key" else "未配置 Key",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (settings.apiKeySet) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = {
+                key = ""
+                editing = true
+            }) { Text(if (settings.apiKeySet) "修改 Key" else "填写 Key") }
+            if (settings.apiKeySet) {
+                TextButton(onClick = { viewModel.updateApiSettings(false, "") }) { Text("清除") }
+            }
+        }
+    }
+    if (editing) {
+        AlertDialog(
+            onDismissRequest = { editing = false },
+            title = { Text("189 API Key") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        key,
+                        { key = it },
+                        label = { Text("API Key") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        "在 189.qaiu.top 注册后从用户面板获取。Key 只保存在本机守护进程的配置文件里。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.updateApiSettings(true, key)
+                        editing = false
+                    },
+                    enabled = key.isNotBlank(),
+                ) { Text("保存并开启") }
+            },
+            dismissButton = { TextButton(onClick = { editing = false }) { Text("取消") } },
+        )
     }
 }
 

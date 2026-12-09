@@ -1,11 +1,14 @@
 package cn.qaiu.nfd.desktop;
 
 import cn.qaiu.nfd.core.DownloadManager;
+import cn.qaiu.nfd.share.ApiShareSession;
 import cn.qaiu.nfd.share.AuthStore;
 import cn.qaiu.nfd.share.WebLogin;
+import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
+import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
@@ -107,12 +110,110 @@ final class SettingsPane extends BorderPane {
         downloadScroll.getStyleClass().add("settings-inner-scroll");
 
         TabPane tabs = new TabPane(new Tab("下载位置与连接", downloadScroll),
+                new Tab("在线解析", apiPane(settings, status)),
                 new Tab("网盘账号", accountsPane(auths, status,
                         () -> status.info("网盘登录信息已更新，重新解析后生效"))),
                 new Tab("外观", appearancePane(settings)));
         tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
         setCenter(tabs);
         getStyleClass().add("settings-pane");
+    }
+
+    /** Hosted parser at 189.qaiu.top: the key belongs to the user and never leaves this machine. */
+    private static Node apiPane(Settings settings, Ui.StatusBar status) {
+        Label intro = Ui.label("在线解析调用 189.qaiu.top 的接口，用自己的 API Key 换取直链，适合本机解析器不支持、"
+                + "或手机端不方便等待的场景。开启后分享链接会发给该服务；关闭后恢复本机解析，链接不出本机。"
+                + "目录列表和链接详情不消耗额度，每次解析文件消耗 1 次。", "muted");
+        intro.setWrapText(true);
+        intro.setMinHeight(Region.USE_PREF_SIZE);
+        intro.setPrefWidth(660);
+
+        CheckBox use = new CheckBox("使用 189 在线解析");
+        use.setSelected(settings.apiMode());
+        PasswordField key = new PasswordField();
+        key.setPrefColumnCount(34);
+        key.setPromptText(settings.apiKey().isBlank() ? "粘贴 API Key" : "已填写，留空则保持不变");
+        Label state = Ui.label(settings.apiKey().isBlank() ? "未配置 Key" : "已配置 Key", "muted");
+
+        Button test = Ui.button("测试 Key", "用公开示例链接检查 Key 是否可用，不消耗解析额度", () -> { });
+        test.setOnAction(event -> {
+            String candidate = key.getText() == null ? "" : key.getText().trim();
+            if (candidate.isEmpty()) {
+                candidate = settings.apiKey();
+            }
+            if (candidate.isEmpty()) {
+                status.error("请先填写 API Key");
+                key.requestFocus();
+                return;
+            }
+            String probe = candidate;
+            test.setDisable(true);
+            state.setText("正在测试…");
+            Thread thread = new Thread(() -> {
+                String message = null;
+                try {
+                    message = ApiShareSession.testKey(probe);
+                } catch (RuntimeException ex) {
+                    String error = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
+                    Platform.runLater(() -> {
+                        test.setDisable(false);
+                        state.setText("测试失败：" + error);
+                        status.error(error);
+                    });
+                    return;
+                }
+                String ok = message;
+                Platform.runLater(() -> {
+                    test.setDisable(false);
+                    state.setText(ok);
+                    status.info(ok);
+                });
+            }, "nfd-api-probe");
+            thread.setDaemon(true);
+            thread.start();
+        });
+
+        Button save = Ui.accent(Ui.button("保存", "保存在线解析设置", () -> {
+            String value = key.getText() == null ? "" : key.getText().trim();
+            if (value.isEmpty()) {
+                value = settings.apiKey();
+            }
+            if (use.isSelected() && value.isEmpty()) {
+                status.error("开启在线解析前请先填写 API Key");
+                key.requestFocus();
+                return;
+            }
+            settings.api(use.isSelected(), value);
+            key.setText("");
+            key.setPromptText(settings.apiKey().isBlank() ? "粘贴 API Key" : "已填写，留空则保持不变");
+            state.setText(use.isSelected() ? "在线解析已开启" : "已切换为本机解析");
+            status.info(use.isSelected() ? "在线解析已开启，下次解析生效" : "已恢复本机解析");
+        }));
+        Button clear = Ui.button("清除 Key", "删除保存的 API Key 并恢复本机解析", () -> {
+            settings.api(false, "");
+            use.setSelected(false);
+            key.setText("");
+            key.setPromptText("粘贴 API Key");
+            state.setText("已清除");
+            status.info("已清除 API Key，恢复本机解析");
+        });
+
+        GridPane grid = new GridPane();
+        grid.setHgap(10);
+        grid.setVgap(10);
+        grid.add(use, 0, 0, 3, 1);
+        grid.addRow(1, Ui.label("API Key"), key, Ui.row(8, test, save, clear));
+        Label hint = Ui.label("Key 保存在本机设置中，不写入下载任务、日志或解析历史。"
+                + "在线解析不支持填写网盘账号 Cookie，需要登录的网盘请用本机解析。", "muted");
+        hint.setWrapText(true);
+        grid.add(hint, 0, 2, 3, 1);
+
+        VBox body = new VBox(12, intro, grid, state);
+        body.setPadding(new Insets(12));
+        ScrollPane scroll = new ScrollPane(body);
+        scroll.setFitToWidth(true);
+        scroll.getStyleClass().add("settings-inner-scroll");
+        return scroll;
     }
 
     private static Node appearancePane(Settings settings) {

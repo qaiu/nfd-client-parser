@@ -25,6 +25,11 @@ public final class ShareErrors {
         if (both != null) {
             return both.getMessage();
         }
+        ApiShareSession.ApiFailure api = find(error, ApiShareSession.ApiFailure.class);
+        if (api != null) {
+            String message = api.getMessage() == null ? "" : api.getMessage().trim();
+            return message.isEmpty() ? "在线解析失败" : message;
+        }
         String all = collectMessages(error);
         String lower = all.toLowerCase(Locale.ROOT);
         if (has(error, UnknownHostException.class) || lower.contains("failed to resolve") || lower.contains("unknownhost")) {

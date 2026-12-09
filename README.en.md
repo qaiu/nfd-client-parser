@@ -42,6 +42,7 @@ The following guides are in Simplified Chinese.
 | Guide | Covers |
 | --- | --- |
 | [Installation and upgrades](docs/installation.md) | Packages, architectures, signing, and first launch |
+| [Online parsing (189 API)](docs/api-mode.md) | Parse through the hosted API with your own key |
 | [Usage and troubleshooting](docs/usage.md) | Folder pagination, download locations, logs, and transfer speed |
 | [Supported providers and login](docs/providers.md) | Share types, browser sign-in, and manual credentials |
 | [Android Termux edition](docs/termux.md) | Setup, mirrors, permissions, and daemon commands |

@@ -24,6 +24,9 @@ final class DaemonConfig {
     Path downloadDir;
     int maxConcurrent = 3;
     int connections = 4;
+    /** Hosted parser at 189.qaiu.top; the key belongs to the user and stays in this file. */
+    boolean apiMode = false;
+    String apiKey;
 
     private DaemonConfig(Path home) {
         this.home = home;
@@ -44,6 +47,8 @@ final class DaemonConfig {
             config.downloadDir = dir == null ? null : Paths.get(dir);
             config.maxConcurrent = parseInt(p.getProperty("maxConcurrent"), config.maxConcurrent);
             config.connections = parseInt(p.getProperty("connections"), config.connections);
+            config.apiMode = Boolean.parseBoolean(p.getProperty("apiMode", "false"));
+            config.apiKey = blankToNull(p.getProperty("apiKey"));
         }
         if (config.token == null) {
             config.token = newToken();
@@ -118,6 +123,10 @@ final class DaemonConfig {
         }
         p.setProperty("maxConcurrent", Integer.toString(maxConcurrent));
         p.setProperty("connections", Integer.toString(connections));
+        p.setProperty("apiMode", Boolean.toString(apiMode));
+        if (apiKey != null) {
+            p.setProperty("apiKey", apiKey);
+        }
         Path file = home.resolve(FILE);
         Path tmp = home.resolve(FILE + ".tmp");
         try (OutputStream out = Files.newOutputStream(tmp)) {

@@ -347,6 +347,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         mutable.update { it.copy(settings = daemon.updateSettings(maxConcurrent, connections), message = "已保存") }
     }
 
+    /** Hosted parser at 189.qaiu.top; [key] null keeps the stored key, blank clears it. */
+    fun updateApiSettings(enabled: Boolean, key: String?) = launchAction {
+        val settings = daemon.updateApiSettings(enabled, key)
+        val message = when {
+            !settings.apiMode -> "已切换为本机解析"
+            settings.apiKeySet -> "在线解析已开启"
+            else -> "请填写 API Key"
+        }
+        mutable.update { it.copy(settings = settings, message = message) }
+    }
+
     /** [path] blank restores the default (Download/nfd once Termux has storage access). */
     fun setDownloadDir(path: String) = launchAction {
         val settings = daemon.setDownloadDir(path.trim())

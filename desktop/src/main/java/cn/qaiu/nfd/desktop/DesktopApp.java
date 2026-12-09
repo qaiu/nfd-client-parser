@@ -3,6 +3,7 @@ package cn.qaiu.nfd.desktop;
 import cn.qaiu.nfd.core.DownloadManager;
 import cn.qaiu.nfd.core.DownloadRequest;
 import cn.qaiu.nfd.core.LinkRefresher;
+import cn.qaiu.nfd.share.ApiSettings;
 import cn.qaiu.nfd.share.AuthStore;
 import cn.qaiu.nfd.share.ParseHistory;
 import cn.qaiu.nfd.share.ParserRuntime;
@@ -57,6 +58,7 @@ public final class DesktopApp extends Application {
     @Override
     public void init() {
         ShareSession.useCredentials(auths::get);
+        ApiSettings.use(settings::effectiveApiKey);
         manager = new DownloadManager(new DownloadManager.Options()
                 .stateDir(AppPaths.taskStateDir())
                 .maxConcurrent(settings.maxConcurrent())
@@ -74,7 +76,8 @@ public final class DesktopApp extends Application {
         tasks = new TasksPane(manager, settings::downloadDir, status);
 
         Label title = Ui.label("NFD 网盘直链", "title");
-        HBox header = Ui.row(12, title, Ui.spacer(), Ui.label("本机解析", "runtime-label"));
+        HBox header = Ui.row(12, title, Ui.spacer(),
+                Ui.label(ApiSettings.enabled() ? "在线解析" : "本机解析", "runtime-label"));
         header.getStyleClass().add("header");
 
         HistoryPane historyPane = new HistoryPane(history, item -> {
@@ -239,10 +242,12 @@ public final class DesktopApp extends Application {
         if (url == null || !url.regionMatches(true, 0, "http", 0, 4)) {
             return;
         }
-        try {
-            ShareSession.open(url, null);
-        } catch (RuntimeException ex) {
-            return;
+        if (!ApiSettings.enabled()) {
+            try {
+                ShareSession.open(url, null);
+            } catch (RuntimeException ex) {
+                return;
+            }
         }
         browse.setLink(text.trim());
         status.info("已从剪贴板填入分享链接，按回车解析");

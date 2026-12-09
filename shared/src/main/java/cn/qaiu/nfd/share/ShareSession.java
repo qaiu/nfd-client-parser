@@ -27,12 +27,15 @@ import java.util.function.Function;
  * Single-file shares fall back to {@code parse}. Direct URLs and {@code downloadHeaders}
  * come back on the share link, so the downloader does not call a hosted NFD service.
  */
-public final class ShareSession {
+public final class ShareSession implements ShareBrowser {
 
     /** Keys of the source map stored with a download so an expired link can be re-resolved. */
     public static final String SOURCE_LINK = "link";
     public static final String SOURCE_PASSWORD = "password";
     public static final String SOURCE_ENTRY = "entry";
+    /** {@code api} when the task was queued through the hosted parser; absent for local parsing. */
+    public static final String SOURCE_MODE = "mode";
+    public static final String MODE_API = "api";
 
     private static final String REDIRECT_MARKER = "/v2/redirectUrl/";
     private static final String NOT_IMPLEMENTED = "Not implemented yet";
@@ -560,7 +563,7 @@ public final class ShareSession {
         return value.toLowerCase(Locale.ROOT).indexOf(needle);
     }
 
-    private static String formatSize(long bytes) {
+    static String formatSize(long bytes) {
         if (bytes < 1024) {
             return bytes + " B";
         }
@@ -635,11 +638,20 @@ public final class ShareSession {
         if (entry != null) {
             source.put(SOURCE_ENTRY, entry.toJson().encode());
         }
+        if (ApiSettings.enabled()) {
+            source.put(SOURCE_MODE, MODE_API);
+        }
         return source;
     }
 
     /** Re-resolves a download from its {@link #source} map. */
     public static DirectLink resolveSource(Map<String, String> source) {
+        if (MODE_API.equals(source.get(SOURCE_MODE))) {
+            ApiShareSession session = ApiShareSession.open(source.get(SOURCE_LINK), source.get(SOURCE_PASSWORD));
+            String raw = source.get(SOURCE_ENTRY);
+            Entry entry = raw == null || raw.isBlank() ? null : Entry.fromJson(new JsonObject(raw));
+            return entry == null ? session.parseDirect() : session.resolve(entry);
+        }
         ShareSession session = open(source.get(SOURCE_LINK), source.get(SOURCE_PASSWORD));
         String raw = source.get(SOURCE_ENTRY);
         Entry entry = raw == null || raw.isBlank() ? null : Entry.fromJson(new JsonObject(raw));

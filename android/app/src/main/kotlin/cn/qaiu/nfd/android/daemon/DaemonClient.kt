@@ -89,6 +89,13 @@ class DaemonClient(
     suspend fun updateSettings(maxConcurrent: Int, connections: Int): DaemonSettings =
         DaemonSettings.from(post("/api/settings", JSONObject().put("maxConcurrent", maxConcurrent).put("connections", connections)))
 
+    /** [key] null keeps the stored key; blank clears it and switches back to local parsing. */
+    suspend fun updateApiSettings(enabled: Boolean, key: String?): DaemonSettings {
+        val body = JSONObject().put("apiMode", enabled)
+        if (key != null) body.put("apiKey", key.trim())
+        return DaemonSettings.from(post("/api/settings", body))
+    }
+
     /** Blank restores the default folder; the daemon rejects folders Termux cannot write to. */
     suspend fun setDownloadDir(path: String): DaemonSettings =
         DaemonSettings.from(post("/api/settings", JSONObject().put("downloadDir", path)))

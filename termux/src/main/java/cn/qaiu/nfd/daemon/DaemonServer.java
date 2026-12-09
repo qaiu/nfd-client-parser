@@ -4,6 +4,7 @@ import cn.qaiu.nfd.core.DownloadManager;
 import cn.qaiu.nfd.core.DownloadRequest;
 import cn.qaiu.nfd.core.LinkRefresher;
 import cn.qaiu.nfd.core.TaskSnapshot;
+import cn.qaiu.nfd.share.ApiSettings;
 import cn.qaiu.nfd.share.AuthStore;
 import cn.qaiu.nfd.share.ParserRuntime;
 import cn.qaiu.nfd.share.ShareErrors;
@@ -62,6 +63,7 @@ final class DaemonServer implements AutoCloseable {
         this.downloads = downloads;
         this.auths = auths;
         this.version = version;
+        ApiSettings.use(() -> config.apiMode && config.apiKey != null ? config.apiKey : "");
     }
 
     void start() throws IOException {
@@ -180,6 +182,16 @@ final class DaemonServer implements AutoCloseable {
                     config.connections = clamp(body.getInteger("connections"), 1, 16);
                     downloads.setConnections(config.connections);
                 }
+                if (body.containsKey("apiMode")) {
+                    config.apiMode = Boolean.TRUE.equals(body.getBoolean("apiMode"));
+                }
+                if (body.containsKey("apiKey")) {
+                    String key = body.getString("apiKey");
+                    config.apiKey = key == null || key.isBlank() ? null : key.trim();
+                    if (config.apiKey == null) {
+                        config.apiMode = false;
+                    }
+                }
                 if (body.containsKey("downloadDir")) {
                     try {
                         config.useDownloadDir(body.getString("downloadDir"));
@@ -188,6 +200,7 @@ final class DaemonServer implements AutoCloseable {
                     }
                 }
                 config.save();
+                backend.invalidate();
                 send(exchange, 200, settings());
             }
             case "/api/auths" -> {
@@ -310,7 +323,9 @@ final class DaemonServer implements AutoCloseable {
                 .put("downloadDir", config.effectiveDownloadDir().toString())
                 .put("downloadDirShared", config.downloadDirShared())
                 .put("downloadDirCustom", config.downloadDir != null)
-                .put("defaultDownloadDir", config.defaultDownloadDir().toString());
+                .put("defaultDownloadDir", config.defaultDownloadDir().toString())
+                .put("apiMode", config.apiMode)
+                .put("apiKeySet", config.apiKey != null && !config.apiKey.isBlank());
     }
 
     private JsonObject tasks() {

@@ -67,6 +67,25 @@ final class Settings {
         flush();
     }
 
+    boolean apiMode() {
+        return prefs.getBoolean("apiMode", false);
+    }
+
+    String apiKey() {
+        return prefs.get("apiKey", "");
+    }
+
+    void api(boolean mode, String key) {
+        prefs.putBoolean("apiMode", mode);
+        prefs.put("apiKey", key == null ? "" : key.trim());
+        flush();
+    }
+
+    /** Key handed to the hosted parser, or empty when the hosted API is switched off. */
+    String effectiveApiKey() {
+        return apiMode() ? apiKey() : "";
+    }
+
     String lastLink() {
         return prefs.get("lastLink", "");
     }
