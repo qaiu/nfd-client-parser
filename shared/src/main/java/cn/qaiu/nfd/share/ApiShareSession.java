@@ -30,6 +30,9 @@ public final class ApiShareSession implements ShareBrowser {
     private static final int CONNECT_TIMEOUT_MS = 15_000;
     private static final int READ_TIMEOUT_MS = 30_000;
     private static final String USER_AGENT = "nfd-client";
+    /** Used for the pan itself when the API does not spell out a downloader UA. */
+    private static final String BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            + "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
     /** Public single-file share used only to check a key; link details do not consume quota. */
     static final String SAMPLE_LINK = "https://www.ilanzou.com/s/LEBZySxF";
 
@@ -133,9 +136,15 @@ public final class ApiShareSession implements ShareBrowser {
                 : entry.fileName();
         if (entry != null && entry.parserUrl() != null && !entry.parserUrl().isBlank()) {
             String direct = followRedirect(entry.parserUrl());
+            if (direct == null) {
+                direct = parseByKey(entry.parserUrl());
+            }
             if (direct != null) {
                 return new ShareSession.DirectLink(direct, fallbackName, headers);
             }
+            // A row inside a folder must never fall back to a share-level parse: the server answers
+            // "该分享包含 N 个文件夹，无法直接解析为单个文件", which reads like the download itself failed.
+            throw new ApiFailure("在线解析没有返回这个文件的下载地址（链接可能已过期），请刷新目录后重试");
         }
         // No API link on the row (a single-file share): parse the share again so the link is fresh.
         ShareSession.DirectLink direct = parseDirect();
@@ -249,7 +258,7 @@ public final class ApiShareSession implements ShareBrowser {
 
     /** File rows expose a {@code /d|/f} redirect; following it without reading the body yields the link. */
     private String followRedirect(String parserUrl) {
-        String url = absolute(sanitize(parserUrl));
+        String url = withToken(absolute(sanitize(parserUrl)));
         if (!isHttp(url)) {
             return null;
         }
@@ -258,12 +267,11 @@ public final class ApiShareSession implements ShareBrowser {
             return null;
         }
         if (lower.contains("/json/")) {
-            Object payload = fetch(url).getValue("data");
-            if (payload instanceof JsonObject object) {
-                String direct = object.getString("directLink");
-                return isHttp(direct) ? direct : null;
+            try {
+                return directLinkOf(url);
+            } catch (RuntimeException ex) {
+                return null;
             }
-            return null;
         }
         if (!lower.contains("/d/") && !lower.contains("/f/")) {
             return null;
@@ -274,11 +282,13 @@ public final class ApiShareSession implements ShareBrowser {
             connection.setInstanceFollowRedirects(false);
             connection.setRequestMethod("GET");
             int code = connection.getResponseCode();
-            String location = connection.getHeaderField("Location");
-            if (code >= 300 && code < 400 && isHttp(location)) {
-                return location.trim();
+            if (code >= 300 && code < 400) {
+                String location = connection.getHeaderField("Location");
+                return isHttp(location) ? location.trim() : null;
             }
-            return null;
+            // Some deployments answer with JSON instead of a redirect; accept that shape too.
+            String body = read(code >= 400 ? connection.getErrorStream() : connection.getInputStream());
+            return directLinkOf(body);
         } catch (IOException ex) {
             return null;
         } finally {
@@ -286,6 +296,85 @@ public final class ApiShareSession implements ShareBrowser {
                 connection.disconnect();
             }
         }
+    }
+
+    /**
+     * Second attempt that asks the JSON endpoint for the same file key, for deployments where the
+     * {@code /d/{type}/{key}} route needs more than the API key header (for example a password).
+     */
+    private String parseByKey(String parserUrl) {
+        String path = pathOf(parserUrl);
+        int marker = Math.max(path.indexOf("/d/"), path.indexOf("/f/"));
+        if (marker < 0) {
+            return null;
+        }
+        String rest = path.substring(marker + 3);
+        String[] parts = rest.split("/");
+        if (parts.length != 2 || parts[0].isBlank() || parts[1].isBlank()) {
+            return null;
+        }
+        String jsonPath = "/json/" + parts[0] + "/" + parts[1];
+        try {
+            return directLinkOf(withToken(ApiSettings.base() + jsonPath));
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    private static String pathOf(String url) {
+        if (url == null) {
+            return "";
+        }
+        int query = url.indexOf('?');
+        return query < 0 ? url : url.substring(0, query);
+    }
+
+    /** Pulls {@code data.directLink} out of a URL or a JSON body; returns {@code null} when absent. */
+    private String directLinkOf(String urlOrBody) {
+        if (urlOrBody == null || urlOrBody.isBlank()) {
+            return null;
+        }
+        String text = urlOrBody.trim();
+        if (isHttp(text)) {
+            JsonObject json = fetch(text);
+            return directLinkOf(json);
+        }
+        JsonObject json = parse(text);
+        return directLinkOf(json);
+    }
+
+    private static String directLinkOf(JsonObject json) {
+        if (json == null) {
+            return null;
+        }
+        Object payload = json.getValue("data");
+        String direct = null;
+        if (payload instanceof JsonObject object) {
+            direct = object.getString("directLink");
+        } else if (payload instanceof String value) {
+            direct = value;
+        }
+        if (direct == null || direct.isBlank()) {
+            direct = json.getString("directLink");
+        }
+        return isHttp(direct) ? direct.trim() : null;
+    }
+
+    /**
+     * Adds the key as {@code ?token=} for the single request that needs it. The hosted {@code /d} and
+     * {@code /json} routes are also documented to accept it that way, and the value never leaves this
+     * call: listings, download tasks and logs only ever see the sanitized URL.
+     */
+    private static String withToken(String url) {
+        String key = ApiSettings.key();
+        if (url == null || url.isBlank() || key.isEmpty()) {
+            return url;
+        }
+        String lower = url.toLowerCase(Locale.ROOT);
+        if (lower.contains("token=")) {
+            return url;
+        }
+        return url + (url.contains("?") ? "&" : "?") + "token=" + encode(key);
     }
 
     private String query(String path, String extra) {
@@ -415,30 +504,117 @@ public final class ApiShareSession implements ShareBrowser {
         return kept.length() == 0 ? head : head + "?" + kept;
     }
 
-    private static Map<String, String> headerMap(JsonObject share) {
+    private Map<String, String> headerMap(JsonObject share) {
         Map<String, String> result = new LinkedHashMap<>();
         JsonObject other = share.getJsonObject("otherParam");
-        if (other == null) {
-            return Map.of();
-        }
-        JsonObject nested = other.getJsonObject("downloadHeaders");
-        if (nested != null) {
-            for (String key : nested.fieldNames()) {
-                Object value = nested.getValue(key);
-                if (value != null) {
-                    result.put(key, String.valueOf(value));
+        if (other != null) {
+            mergeHeaders(result, other.getValue("downloadHeaders"));
+            for (String field : other.fieldNames()) {
+                if (field.equalsIgnoreCase("downloadHeaders")) {
+                    continue;
+                }
+                Object value = other.getValue(field);
+                if (!(value instanceof String text) || text.isBlank()) {
+                    continue;
+                }
+                String header = headerName(field);
+                if (header != null) {
+                    result.putIfAbsent(header, text.trim());
                 }
             }
         }
-        String referer = other.getString("referer", other.getString("Referer"));
-        if (referer != null && !referer.isBlank()) {
-            result.putIfAbsent("Referer", referer);
+        if (!result.containsKey("User-Agent")) {
+            // Several pans answer 403 to anything that is not a browser; the API's own UA wins if given.
+            result.put("User-Agent", BROWSER_UA);
         }
-        String userAgent = other.getString("UA", other.getString("userAgent", other.getString("User-Agent")));
-        if (userAgent != null && !userAgent.isBlank()) {
-            result.putIfAbsent("User-Agent", userAgent);
+        if (!result.containsKey("Referer")) {
+            String referer = refererFor(type);
+            if (referer != null) {
+                result.put("Referer", referer);
+            }
         }
         return Map.copyOf(result);
+    }
+
+    /** Accepts {@code {"K":"V"}} objects as well as the string form some pans hand out. */
+    private static void mergeHeaders(Map<String, String> target, Object raw) {
+        if (raw == null) {
+            return;
+        }
+        if (raw instanceof JsonObject nested) {
+            for (String key : nested.fieldNames()) {
+                Object value = nested.getValue(key);
+                if (value != null) {
+                    target.put(key, String.valueOf(value));
+                }
+            }
+            return;
+        }
+        if (!(raw instanceof String text) || text.isBlank()) {
+            return;
+        }
+        String trimmed = text.trim();
+        if (trimmed.startsWith("{")) {
+            try {
+                mergeHeaders(target, new JsonObject(trimmed));
+                return;
+            } catch (RuntimeException ignored) {
+                // fall through to the "K: V" form
+            }
+        }
+        for (String line : trimmed.split("[\\r\\n,;]+")) {
+            int colon = line.indexOf(':');
+            if (colon <= 0) {
+                continue;
+            }
+            String name = line.substring(0, colon).trim().replace("\"", "");
+            String value = line.substring(colon + 1).trim().replace("\"", "");
+            String header = headerName(name);
+            if (header != null && !value.isEmpty()) {
+                target.put(header, value);
+            }
+        }
+    }
+
+    /** Normalises the aliases pans use for the two headers that actually matter. */
+    private static String headerName(String field) {
+        if (field == null) {
+            return null;
+        }
+        String name = field.trim();
+        String lower = name.toLowerCase(Locale.ROOT);
+        if (lower.equals("ua") || lower.equals("useragent") || lower.equals("user-agent")) {
+            return "User-Agent";
+        }
+        if (lower.equals("referer") || lower.equals("referrer")) {
+            return "Referer";
+        }
+        if (lower.equals("cookie")) {
+            return "Cookie";
+        }
+        if (lower.equals("origin")) {
+            return "Origin";
+        }
+        if (name.indexOf('-') > 0 && name.indexOf(' ') < 0) {
+            return name;
+        }
+        return null;
+    }
+
+    private static String refererFor(String type) {
+        if (type == null) {
+            return null;
+        }
+        return switch (type.toLowerCase(Locale.ROOT)) {
+            case "qk", "quark" -> "https://pan.quark.cn/";
+            case "uc" -> "https://drive.uc.cn/";
+            case "189", "ty" -> "https://cloud.189.cn/";
+            case "123" -> "https://www.123pan.com/";
+            case "ali", "alipan" -> "https://www.alipan.com/";
+            case "cow" -> "https://cowtransfer.com/";
+            case "pcx" -> "https://pan-yz.chaoxing.com/";
+            default -> null;
+        };
     }
 
     private static JsonObject parse(String body) {

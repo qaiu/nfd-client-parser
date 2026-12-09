@@ -174,6 +174,83 @@ class ApiShareSessionTest {
                 .containsKey(ShareSession.SOURCE_MODE));
     }
 
+    @Test
+    void appendsTheKeyWhenTheRedirectRouteRejectsHeaderAuth() {
+        server.removeContext("/d/");
+        server.createContext("/d/", exchange -> {
+            record(exchange);
+            String query = exchange.getRequestURI().getQuery();
+            if (query == null || !query.contains("token=" + KEY)) {
+                send(exchange, 401, "{\"code\":500,\"success\":false,\"msg\":\"未提供API Key\"}");
+                return;
+            }
+            exchange.getResponseHeaders().add("Location", "https://cdn.example.com/demo.zip");
+            exchange.sendResponseHeaders(302, -1);
+            exchange.close();
+        });
+
+        ApiShareSession session = ApiShareSession.open("https://www.ilanzou.com/s/FolderAAA", null);
+        ShareSession.DirectLink link = session.resolve(session.browse().entries().get(1));
+
+        assertEquals("https://cdn.example.com/demo.zip", link.url());
+    }
+
+    @Test
+    void fallsBackToTheJsonKeyRouteWhenTheRedirectKeepsFailing() {
+        server.removeContext("/d/");
+        server.createContext("/d/", exchange -> {
+            record(exchange);
+            send(exchange, 401, "{\"code\":500,\"success\":false,\"msg\":\"未提供API Key\"}");
+        });
+        server.createContext("/json/lz/demo", exchange -> {
+            record(exchange);
+            send(exchange, 200, "{\"code\":200,\"success\":true,\"data\":{\"directLink\":"
+                    + "\"https://cdn.example.com/by-key.zip\"}}");
+        });
+
+        ApiShareSession session = ApiShareSession.open("https://www.ilanzou.com/s/FolderAAA", null);
+        ShareSession.DirectLink link = session.resolve(session.browse().entries().get(1));
+
+        assertEquals("https://cdn.example.com/by-key.zip", link.url());
+    }
+
+    @Test
+    void neverParsesTheWholeShareWhenAFolderRowFails() {
+        server.removeContext("/d/");
+        server.createContext("/d/", exchange -> {
+            record(exchange);
+            send(exchange, 401, "{\"code\":500,\"success\":false,\"msg\":\"未提供API Key\"}");
+        });
+        requested.clear();
+
+        ApiShareSession session = ApiShareSession.open("https://pan.quark.cn/s/3e52c1a46860", null);
+        ShareSession.Entry row = new ShareSession.Entry("part1.exe", "9", "exe", 10, "10 B",
+                "http://127.0.0.1:" + server.getAddress().getPort() + "/d/qk/part1?token=" + KEY, false);
+
+        ApiShareSession.ApiFailure failure = assertThrows(ApiShareSession.ApiFailure.class,
+                () -> session.resolve(row));
+        assertTrue(failure.getMessage().contains("刷新目录"), failure.getMessage());
+        assertFalse(requested.stream().anyMatch(url -> url.startsWith("/json/parser")),
+                "a folder row must not be resolved by parsing the whole share");
+    }
+
+    @Test
+    void readsDownloadHeadersGivenAsText() {
+        server.removeContext("/v2/linkInfo");
+        server.createContext("/v2/linkInfo", exchange -> {
+            record(exchange);
+            send(exchange, 200, "{\"code\":200,\"success\":true,\"data\":{\"shareLinkInfo\":"
+                    + "{\"panName\":\"小飞机盘\",\"type\":\"fj\","
+                    + "\"otherParam\":{\"downloadHeaders\":\"User-Agent: custom-agent; Referer: https://fj.example/\"}}}}");
+        });
+
+        ApiShareSession session = ApiShareSession.open("https://www.ilanzou.com/s/FolderAAA", null);
+        ShareSession.DirectLink link = session.resolve(session.browse().entries().get(1));
+
+        assertEquals("custom-agent", link.headers().get("User-Agent"));
+        assertEquals("https://fj.example/", link.headers().get("Referer"));
+    }
+
     private void record(HttpExchange exchange) {
         requested.add(exchange.getRequestURI().toString());
         String key = exchange.getRequestHeaders().getFirst("X-API-Key");
