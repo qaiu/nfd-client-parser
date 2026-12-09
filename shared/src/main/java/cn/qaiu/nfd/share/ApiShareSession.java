@@ -41,6 +41,8 @@ public final class ApiShareSession implements ShareBrowser {
     private volatile String panName = "";
     private volatile String type = "";
     private volatile Map<String, String> headers = Map.of();
+    /** Why the last {@code /d} or {@code /json} attempt failed; shown verbatim so bugs are diagnosable. */
+    private volatile String detail = "";
     private volatile boolean detailsLoaded;
 
     private ApiShareSession(String shareUrl, String password) {
@@ -135,6 +137,7 @@ public final class ApiShareSession implements ShareBrowser {
                 ? "download"
                 : entry.fileName();
         if (entry != null && entry.parserUrl() != null && !entry.parserUrl().isBlank()) {
+            detail = "";
             String direct = followRedirect(entry.parserUrl());
             if (direct == null) {
                 direct = parseByKey(entry.parserUrl());
@@ -144,7 +147,9 @@ public final class ApiShareSession implements ShareBrowser {
             }
             // A row inside a folder must never fall back to a share-level parse: the server answers
             // "该分享包含 N 个文件夹，无法直接解析为单个文件", which reads like the download itself failed.
-            throw new ApiFailure("在线解析没有返回这个文件的下载地址（链接可能已过期），请刷新目录后重试");
+            String reason = detail.isBlank() ? "接口没有返回 Location 或直链" : detail;
+            throw new ApiFailure("在线解析没有返回这个文件的下载地址（" + reason + "；该行 "
+                    + snippet(pathOf(entry.parserUrl())) + "），请刷新目录后重试");
         }
         // No API link on the row (a single-file share): parse the share again so the link is fresh.
         ShareSession.DirectLink direct = parseDirect();
@@ -274,6 +279,7 @@ public final class ApiShareSession implements ShareBrowser {
             }
         }
         if (!lower.contains("/d/") && !lower.contains("/f/")) {
+            detail = "该行的下载链接不是 /d 或 /f 形式：" + snippet(pathOf(url));
             return null;
         }
         HttpURLConnection connection = null;
@@ -284,12 +290,24 @@ public final class ApiShareSession implements ShareBrowser {
             int code = connection.getResponseCode();
             if (code >= 300 && code < 400) {
                 String location = connection.getHeaderField("Location");
-                return isHttp(location) ? location.trim() : null;
+                if (isHttp(location)) {
+                    return location.trim();
+                }
+                if (location != null && location.startsWith("/")) {
+                    return ApiSettings.base() + location;
+                }
+                detail = "/d 返回 " + code + "，Location 不是直链";
+                return null;
             }
             // Some deployments answer with JSON instead of a redirect; accept that shape too.
             String body = read(code >= 400 ? connection.getErrorStream() : connection.getInputStream());
-            return directLinkOf(body);
+            String direct = directLinkOf(body);
+            if (direct == null) {
+                detail = "/d 返回 HTTP " + code + " " + snippet(body);
+            }
+            return direct;
         } catch (IOException ex) {
+            detail = "/d 请求失败：" + ex.getClass().getSimpleName();
             return null;
         } finally {
             if (connection != null) {
@@ -317,8 +335,18 @@ public final class ApiShareSession implements ShareBrowser {
         try {
             return directLinkOf(withToken(ApiSettings.base() + jsonPath));
         } catch (RuntimeException ex) {
+            detail = (detail.isBlank() ? "" : detail + "；") + "/json 失败：" + snippet(ex.getMessage());
             return null;
         }
+    }
+
+    /** One-line, length-capped form of a server body so error text stays readable in the task list. */
+    private static String snippet(String text) {
+        if (text == null) {
+            return "";
+        }
+        String flat = text.replaceAll("\\s+", " ").trim();
+        return flat.length() <= 120 ? flat : flat.substring(0, 120) + "…";
     }
 
     private static String pathOf(String url) {
