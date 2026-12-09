@@ -95,11 +95,10 @@ final class BrowsePane extends VBox {
         directButton = Ui.button("直接下载", "不列目录，直接解析并下载单文件分享", this::downloadDirect);
         busy.setPrefSize(18, 18);
         busy.setVisible(false);
-        Button paste = Ui.button("粘贴", "从剪贴板填入分享链接", () -> {
+        Button paste = Ui.button("粘贴", "从剪贴板提取分享链接和提取码", () -> {
             String text = Clipboard.getSystemClipboard().getString();
             if (text != null && !text.isBlank()) {
-                setLink(text.trim());
-                passwordField.setText(ShareSession.extractPassword(text));
+                fill(text);
             }
         });
         Label linkLabel = Ui.label("分享链接");
@@ -139,7 +138,26 @@ final class BrowsePane extends VBox {
     }
 
     void setLink(String text) {
-        linkField.setText(text);
+        fill(text);
+    }
+
+    /**
+     * Splits pasted share text into the two boxes: the link goes to the link field, the code to the
+     * password field. Promo blobs such as the 139/移动云盘 one ("链接: … 提取码: … 复制本段信息…")
+     * only contribute those two values, and a URL that carries {@code ?pwd=} keeps working.
+     */
+    void fill(String raw) {
+        String text = raw == null ? "" : raw.trim();
+        String url = ShareSession.extractUrl(text);
+        if (url != null && url.regionMatches(true, 0, "http", 0, 4)) {
+            linkField.setText(url);
+        } else {
+            linkField.setText(text);
+        }
+        String pwd = ShareSession.extractPassword(text);
+        if (!pwd.isBlank()) {
+            passwordField.setText(pwd);
+        }
     }
 
     String linkText() {

@@ -140,4 +140,24 @@ class ShareSessionTest {
         assertTrue(ShareErrors.friendly(new RuntimeException("密码错误")).startsWith("提取码错误"));
         assertEquals("解析失败：boom", ShareErrors.friendly(new IllegalStateException("boom")));
     }
+
+    @Test
+    void splitsShareTextFromMobileCloudBlobs() {
+        String text = "链接:  https://yun.139.com/shareweb/#/w/i/2zwSdmVHnC539\n"
+                + "提取码:  sb8r\n"
+                + "/*s9Hgcs4UjSpk:/\n"
+                + "复制本段信息，打开「中国移动云盘APP」获取。人人不限速，移动用户免流量！";
+
+        assertEquals("https://yun.139.com/shareweb/#/w/i/2zwSdmVHnC539", ShareSession.extractUrl(text));
+        assertEquals("sb8r", ShareSession.extractPassword(text));
+    }
+
+    @Test
+    void keepsTheFragmentAndCodeFromOtherLayouts() {
+        assertEquals("https://pan.baidu.com/s/1abcDEF#list/path=%2F",
+                ShareSession.extractUrl("链接：https://pan.baidu.com/s/1abcDEF#list/path=%2F 提取码：ab12"));
+        assertEquals("ab12", ShareSession.extractPassword("链接：https://pan.baidu.com/s/1abcDEF 提取码：ab12"));
+        assertEquals("k9x2", ShareSession.extractPassword("https://pan.quark.cn/s/abc?pwd=k9x2"));
+        assertEquals("", ShareSession.extractPassword("https://pan.quark.cn/s/3e52c1a46860"));
+    }
 }
