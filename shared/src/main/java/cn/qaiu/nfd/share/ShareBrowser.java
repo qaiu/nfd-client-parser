@@ -12,6 +12,13 @@ public interface ShareBrowser {
 
     String password();
 
+    /**
+     * Which parser this session uses: {@link ShareSession#MODE_API} or {@link ShareSession#MODE_LOCAL}.
+     * Downloads are tagged with it so they are re-resolved by the same parser even after the setting
+     * or the API key changes.
+     */
+    String mode();
+
     default ShareSession.Listing list(String dirId) {
         return list(dirId, 1, null);
     }

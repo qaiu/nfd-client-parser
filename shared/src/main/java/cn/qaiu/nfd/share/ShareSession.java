@@ -36,6 +36,7 @@ public final class ShareSession implements ShareBrowser {
     /** {@code api} when the task was queued through the hosted parser; absent for local parsing. */
     public static final String SOURCE_MODE = "mode";
     public static final String MODE_API = "api";
+    public static final String MODE_LOCAL = "local";
 
     private static final String REDIRECT_MARKER = "/v2/redirectUrl/";
     private static final String NOT_IMPLEMENTED = "Not implemented yet";
@@ -82,6 +83,12 @@ public final class ShareSession implements ShareBrowser {
 
     public String password() {
         return created.getShareLinkInfo().getSharePassword();
+    }
+
+    /** This session always parses on the device, whatever the settings say right now. */
+    @Override
+    public String mode() {
+        return MODE_LOCAL;
     }
 
     public Listing list(String dirId) {
@@ -628,8 +635,18 @@ public final class ShareSession implements ShareBrowser {
         }
     }
 
-    /** Source map for {@code cn.qaiu.nfd.core.DownloadRequest#source}. */
+    /** Source map for {@code cn.qaiu.nfd.core.DownloadRequest#source}, using the current setting. */
     public static Map<String, String> source(String link, String password, Entry entry) {
+        return source(link, password, entry, ShareSessions.currentMode());
+    }
+
+    /**
+     * Source map for a task queued from {@code mode} ({@link #MODE_API} or {@link #MODE_LOCAL}).
+     * Callers pass the mode of the session that produced {@code entry}: switching the setting while a
+     * folder is open must not hand that folder's rows to the other parser, because share state
+     * (cookies, uuid, stoken) and the meaning of {@code parserUrl} differ between the two.
+     */
+    public static Map<String, String> source(String link, String password, Entry entry, String mode) {
         Map<String, String> source = new LinkedHashMap<>();
         source.put(SOURCE_LINK, link == null ? "" : link);
         if (password != null && !password.isBlank()) {
@@ -638,21 +655,20 @@ public final class ShareSession implements ShareBrowser {
         if (entry != null) {
             source.put(SOURCE_ENTRY, entry.toJson().encode());
         }
-        if (ApiSettings.enabled()) {
+        if (MODE_API.equals(mode)) {
             source.put(SOURCE_MODE, MODE_API);
         }
         return source;
     }
 
-    /** Re-resolves a download from its {@link #source} map. */
+    /**
+     * Re-resolves a download from its {@link #source} map. The stored mode decides which parser runs,
+     * so a task queued before the setting changed never gets its share link sent to the hosted API;
+     * a task without a mode predates the feature and stays local.
+     */
     public static DirectLink resolveSource(Map<String, String> source) {
-        if (MODE_API.equals(source.get(SOURCE_MODE))) {
-            ApiShareSession session = ApiShareSession.open(source.get(SOURCE_LINK), source.get(SOURCE_PASSWORD));
-            String raw = source.get(SOURCE_ENTRY);
-            Entry entry = raw == null || raw.isBlank() ? null : Entry.fromJson(new JsonObject(raw));
-            return entry == null ? session.parseDirect() : session.resolve(entry);
-        }
-        ShareSession session = open(source.get(SOURCE_LINK), source.get(SOURCE_PASSWORD));
+        ShareBrowser session = ShareSessions.open(source.get(SOURCE_LINK), source.get(SOURCE_PASSWORD),
+                source.get(SOURCE_MODE));
         String raw = source.get(SOURCE_ENTRY);
         Entry entry = raw == null || raw.isBlank() ? null : Entry.fromJson(new JsonObject(raw));
         return entry == null ? session.parseDirect() : session.resolve(entry);

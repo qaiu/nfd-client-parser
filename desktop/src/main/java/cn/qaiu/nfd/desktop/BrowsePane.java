@@ -154,10 +154,9 @@ final class BrowsePane extends VBox {
         } else {
             linkField.setText(text);
         }
-        String pwd = ShareSession.extractPassword(text);
-        if (!pwd.isBlank()) {
-            passwordField.setText(pwd);
-        }
+        // Set it even when empty: "粘贴" replaces the previous share, and a stale code would be used
+        // ahead of the new link that has none.
+        passwordField.setText(ShareSession.extractPassword(text));
     }
 
     String linkText() {
@@ -378,8 +377,9 @@ final class BrowsePane extends VBox {
                 continue;
             }
             // The URL is resolved when the task starts, so queued links cannot expire while waiting.
+            // The mode comes from the session that listed the row, not from the current setting.
             requests.add(new DownloadRequest(entry.fileName(), "", Map.of(), dir,
-                    ShareSession.source(link, password, entry)));
+                    ShareSession.source(link, password, entry, session.mode())));
         }
         if (!requests.isEmpty()) {
             enqueue.accept(requests);
@@ -399,8 +399,10 @@ final class BrowsePane extends VBox {
         Path dir = downloadDir.get();
         run("正在解析下载地址…", () -> {
             ShareSession.DirectLink direct;
+            ShareBrowser opened = null;
             try {
-                direct = ShareSessions.open(url, pwd).parseDirect();
+                opened = ShareSessions.open(url, pwd);
+                direct = opened.parseDirect();
             } catch (RuntimeException ex) {
                 remember(ParseHistory.Item.failed(url, pwd, ShareErrors.friendly(ex), System.currentTimeMillis()));
                 throw ex;
@@ -408,9 +410,10 @@ final class BrowsePane extends VBox {
             String name = direct.fileName() == null || direct.fileName().isBlank() ? url : direct.fileName();
             remember(new ParseHistory.Item(url, pwd, System.currentTimeMillis(), true, "", "", name, 1, 0, 0, false,
                     false, true, ""));
+            String mode = opened.mode();
             return () -> {
                 enqueue.accept(List.of(new DownloadRequest(direct.fileName(), direct.url(), direct.headers(), dir,
-                        ShareSession.source(url, pwd, null))));
+                        ShareSession.source(url, pwd, null, mode))));
                 status.info("已加入下载：" + (direct.fileName() == null || direct.fileName().isBlank()
                         ? "（文件名以服务器返回为准）" : direct.fileName()));
             };

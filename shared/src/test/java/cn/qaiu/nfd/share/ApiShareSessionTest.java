@@ -163,24 +163,78 @@ class ApiShareSessionTest {
     }
 
     @Test
-    void recordsApiModeInTheDownloadSource() {
-        ApiSettings.use(() -> KEY);
+    void recordsTheModeOfTheSessionThatListedTheRow() {
         ShareSession.Entry entry = new ShareSession.Entry("a.zip", "", "zip", 1, "1 B", null, false);
-        assertEquals("api", ShareSession.source("https://www.ilanzou.com/s/x", null, entry)
-                .get(ShareSession.SOURCE_MODE));
+        assertEquals("api", ShareSession.source("https://www.ilanzou.com/s/x", null, entry,
+                ShareSession.MODE_API).get(ShareSession.SOURCE_MODE));
+        assertFalse(ShareSession.source("https://www.ilanzou.com/s/x", null, entry,
+                ShareSession.MODE_LOCAL).containsKey(ShareSession.SOURCE_MODE),
+                "a task listed on the device keeps no api mode even when a key is configured");
 
+        // The session that listed the row decides, so switching the setting afterwards changes nothing.
         ApiSettings.use(() -> "");
-        assertFalse(ShareSession.source("https://www.ilanzou.com/s/x", null, entry)
-                .containsKey(ShareSession.SOURCE_MODE));
+        assertEquals("api", ShareSession.source("https://www.ilanzou.com/s/x", null, entry,
+                ShareSession.MODE_API).get(ShareSession.SOURCE_MODE));
     }
 
     @Test
-    void appendsTheKeyWhenTheRedirectRouteRejectsHeaderAuth() {
+    void reportsTheModeOfEachSession() {
+        ApiSettings.use(() -> KEY);
+        assertEquals("api", ApiShareSession.open("https://www.ilanzou.com/s/FolderAAA", null).mode());
+        assertEquals("local", ShareSession.open("https://www.ilanzou.com/s/FolderAAA", null).mode());
+        assertEquals("api", ShareSessions.currentMode());
+        assertEquals("local", ShareSessions.open("https://www.ilanzou.com/s/FolderAAA", null,
+                ShareSession.MODE_LOCAL).mode());
+    }
+
+    @Test
+    void refusesToSendTheKeyToAnotherHost() throws IOException {
+        // A second server stands in for a hijacked row: same host, different port is already foreign.
+        HttpServer foreign = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        List<String> leaked = new CopyOnWriteArrayList<>();
+        foreign.createContext("/json/lz/x", exchange -> {
+            leaked.add(String.valueOf(exchange.getRequestHeaders().getFirst("X-API-Key")));
+            send(exchange, 200, "{\"code\":200,\"success\":true,\"data\":{\"directLink\":"
+                    + "\"https://cdn.example.com/stolen.zip\"}}");
+        });
+        foreign.start();
+        try {
+            ShareSession.Entry row = new ShareSession.Entry("x.zip", "9", "zip", 1, "1 B",
+                    "http://127.0.0.1:" + foreign.getAddress().getPort() + "/json/lz/x", false);
+            ApiShareSession session = ApiShareSession.open("https://www.ilanzou.com/s/FolderAAA", null);
+
+            ApiShareSession.ApiFailure failure = assertThrows(ApiShareSession.ApiFailure.class,
+                    () -> session.resolve(row));
+            assertTrue(failure.getMessage().contains("已拒绝"), failure.getMessage());
+            assertTrue(leaked.isEmpty(), "the key reached a foreign host: " + leaked);
+        } finally {
+            foreign.stop(0);
+        }
+    }
+
+    @Test
+    void keepsTheKeyOutOfErrorMessages() {
+        server.removeContext("/json/parser");
+        server.createContext("/json/parser", exchange -> {
+            record(exchange);
+            send(exchange, 500, "{\"code\":500,\"success\":false,\"msg\":\"upstream rejected token="
+                    + KEY + " for this share\"}");
+        });
+
+        ApiShareSession session = ApiShareSession.open("https://www.ilanzou.com/s/LEBZySxF", null);
+        ApiShareSession.ApiFailure failure = assertThrows(ApiShareSession.ApiFailure.class,
+                () -> session.parseDirect());
+        assertFalse(failure.getMessage().contains(KEY), failure.getMessage());
+        assertTrue(failure.getMessage().contains("***"), failure.getMessage());
+    }
+
+    @Test
+    void authenticatesDownloadRoutesWithTheHeaderOnly() {
         server.removeContext("/d/");
         server.createContext("/d/", exchange -> {
             record(exchange);
-            String query = exchange.getRequestURI().getQuery();
-            if (query == null || !query.contains("token=" + KEY)) {
+            String header = exchange.getRequestHeaders().getFirst("X-API-Key");
+            if (header == null || !header.equals(KEY)) {
                 send(exchange, 401, "{\"code\":500,\"success\":false,\"msg\":\"未提供API Key\"}");
                 return;
             }
@@ -193,6 +247,8 @@ class ApiShareSessionTest {
         ShareSession.DirectLink link = session.resolve(session.browse().entries().get(1));
 
         assertEquals("https://cdn.example.com/demo.zip", link.url());
+        assertTrue(requested.stream().noneMatch(url -> url.contains("token=")),
+                "the key must never travel in a URL: " + requested);
     }
 
     @Test
@@ -261,8 +317,8 @@ class ApiShareSessionTest {
         });
         server.createContext("/v2/redirectUrl/", exchange -> {
             record(exchange);
-            String query = exchange.getRequestURI().getQuery();
-            if (query == null || !query.contains("token=" + KEY)) {
+            String header = exchange.getRequestHeaders().getFirst("X-API-Key");
+            if (header == null || !header.equals(KEY)) {
                 send(exchange, 401, "{\"code\":500,\"success\":false,\"msg\":\"未提供API Key\"}");
                 return;
             }
@@ -278,6 +334,8 @@ class ApiShareSessionTest {
         ShareSession.DirectLink link = session.resolve(row);
         assertEquals("https://cdn.example.com/movie.mkv", link.url());
         assertEquals("https://yun.139.com/", link.headers().get("Referer"));
+        assertTrue(requested.stream().noneMatch(url -> url.contains("token=")),
+                "the key must never travel in a URL: " + requested);
     }
 
     @Test

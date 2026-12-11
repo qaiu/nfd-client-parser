@@ -22,8 +22,11 @@ import java.util.Map;
  *
  * <p>Listing and link details do not consume quota ({@code /v2/getFileList}, {@code /v2/linkInfo});
  * parsing a file ({@code /json/parser} or a {@code /d|/f} redirect) consumes one call per request.
- * The key is always sent as {@code X-API-Key} and never placed in a URL, so it stays out of listing
- * rows, download tasks and logs.
+ *
+ * <p>The key travels only in the {@code X-API-Key} header of requests to the configured API origin,
+ * never in a URL and never to any other host: listings, download tasks, server access logs and
+ * reverse-proxy logs thus stay free of the key. Redirects are followed by hand so a row that points
+ * elsewhere cannot carry the header along, and every message shown to the user is redacted first.
  */
 public final class ApiShareSession implements ShareBrowser {
 
@@ -77,6 +80,11 @@ public final class ApiShareSession implements ShareBrowser {
     @Override
     public String password() {
         return password;
+    }
+
+    @Override
+    public String mode() {
+        return ShareSession.MODE_API;
     }
 
     @Override
@@ -163,7 +171,7 @@ public final class ApiShareSession implements ShareBrowser {
         JsonObject data = data(fetch(query("/json/parser", null)));
         String direct = data.getString("directLink");
         if (!isHttp(direct)) {
-            String message = data.getString("msg");
+            String message = redact(data.getString("msg"));
             throw new ApiFailure(message == null || message.isBlank() ? "没有解析到下载地址" : message);
         }
         String name = "";
@@ -263,12 +271,13 @@ public final class ApiShareSession implements ShareBrowser {
 
     /** File rows expose a {@code /d|/f} redirect; following it without reading the body yields the link. */
     private String followRedirect(String parserUrl) {
-        String url = withToken(absolute(sanitize(parserUrl)));
+        String url = absolute(sanitize(parserUrl));
         if (!isHttp(url)) {
             return null;
         }
         String lower = url.toLowerCase(Locale.ROOT);
-        if (!lower.startsWith(ApiSettings.base().toLowerCase(Locale.ROOT))) {
+        if (!sameOrigin(url, ApiSettings.base())) {
+            detail = "该行的下载链接不在 " + hostOf(ApiSettings.base()) + " 上，已拒绝向它发送 API Key";
             return null;
         }
         if (lower.contains("/json/")) {
@@ -339,7 +348,7 @@ public final class ApiShareSession implements ShareBrowser {
         }
         String jsonPath = "/json/" + parts[0] + "/" + parts[1];
         try {
-            return directLinkOf(withToken(ApiSettings.base() + jsonPath));
+            return directLinkOf(ApiSettings.base() + jsonPath);
         } catch (RuntimeException ex) {
             detail = (detail.isBlank() ? "" : detail + "；") + "/json 失败：" + snippet(ex.getMessage());
             return null;
@@ -373,7 +382,7 @@ public final class ApiShareSession implements ShareBrowser {
         if (text == null) {
             return "";
         }
-        String flat = text.replaceAll("\\s+", " ").trim();
+        String flat = redact(text).replaceAll("\\s+", " ").trim();
         return flat.length() <= 120 ? flat : flat.substring(0, 120) + "…";
     }
 
@@ -417,20 +426,19 @@ public final class ApiShareSession implements ShareBrowser {
     }
 
     /**
-     * Adds the key as {@code ?token=} for the single request that needs it. The hosted {@code /d} and
-     * {@code /json} routes are also documented to accept it that way, and the value never leaves this
-     * call: listings, download tasks and logs only ever see the sanitized URL.
+     * Removes secrets from text before it reaches a task row, the history file or the log: the key
+     * itself (it may echo back in a server message) and any {@code token=} style query parameter.
      */
-    private static String withToken(String url) {
+    static String redact(String text) {
+        if (text == null || text.isBlank()) {
+            return text;
+        }
+        String out = text.replaceAll("(?i)([?&](?:token|api[_-]?key|key)=)[^&\\s\"']*", "$1***");
         String key = ApiSettings.key();
-        if (url == null || url.isBlank() || key.isEmpty()) {
-            return url;
+        if (!key.isEmpty()) {
+            out = out.replace(key, "***");
         }
-        String lower = url.toLowerCase(Locale.ROOT);
-        if (lower.contains("token=")) {
-            return url;
-        }
-        return url + (url.contains("?") ? "&" : "?") + "token=" + encode(key);
+        return out;
     }
 
     private String query(String path, String extra) {
@@ -450,34 +458,48 @@ public final class ApiShareSession implements ShareBrowser {
     }
 
     private static JsonObject fetch(String url, String key) {
-        HttpURLConnection connection = null;
-        try {
-            connection = connect(url, key);
-            connection.setRequestMethod("GET");
-            int code = connection.getResponseCode();
-            String body = read(code >= 400 ? connection.getErrorStream() : connection.getInputStream());
-            JsonObject json = parse(body);
-            if (json == null) {
-                throw new ApiFailure("189 接口返回了无法识别的数据（HTTP " + code + "）");
-            }
-            Boolean success = json.getBoolean("success");
-            Integer apiCode = json.getInteger("code");
-            String message = json.getString("msg", "");
-            if (code == 401 || code == 403 || apiCode != null && (apiCode == 401 || apiCode == 403)) {
-                throw new ApiFailure("API Key 无效或额度不足" + (message.isBlank() ? "" : "：" + message));
-            }
-            if (Boolean.FALSE.equals(success) || apiCode != null && apiCode != 200 || code >= 400) {
-                throw new ApiFailure(message.isBlank() ? "解析失败（HTTP " + code + "）" : message);
-            }
-            return json;
-        } catch (IOException ex) {
-            throw new IllegalStateException("连接 189 解析接口失败：" + ex.getClass().getSimpleName()
-                    + (ex.getMessage() == null ? "" : " " + ex.getMessage()), ex);
-        } finally {
-            if (connection != null) {
-                connection.disconnect();
+        String target = url;
+        for (int hop = 0; hop <= 3; hop++) {
+            HttpURLConnection connection = null;
+            try {
+                connection = connect(target, key);
+                // Redirects are not followed automatically: a 302 must never carry the key elsewhere.
+                connection.setInstanceFollowRedirects(false);
+                connection.setRequestMethod("GET");
+                int code = connection.getResponseCode();
+                if (code >= 300 && code < 400) {
+                    String location = connection.getHeaderField("Location");
+                    if (!isHttp(location)) {
+                        throw new ApiFailure("接口返回了 " + code + "，但没有给出可用的跳转地址");
+                    }
+                    target = location.trim();
+                    continue;
+                }
+                String body = read(code >= 400 ? connection.getErrorStream() : connection.getInputStream());
+                JsonObject json = parse(body);
+                if (json == null) {
+                    throw new ApiFailure("189 接口返回了无法识别的数据（HTTP " + code + "）");
+                }
+                Boolean success = json.getBoolean("success");
+                Integer apiCode = json.getInteger("code");
+                String message = redact(json.getString("msg", ""));
+                if (code == 401 || code == 403 || apiCode != null && (apiCode == 401 || apiCode == 403)) {
+                    throw new ApiFailure("API Key 无效或额度不足" + (message.isBlank() ? "" : "：" + message));
+                }
+                if (Boolean.FALSE.equals(success) || apiCode != null && apiCode != 200 || code >= 400) {
+                    throw new ApiFailure(message.isBlank() ? "解析失败（HTTP " + code + "）" : message);
+                }
+                return json;
+            } catch (IOException ex) {
+                throw new IllegalStateException("连接 189 解析接口失败：" + ex.getClass().getSimpleName()
+                        + (ex.getMessage() == null ? "" : " " + redact(ex.getMessage())), ex);
+            } finally {
+                if (connection != null) {
+                    connection.disconnect();
+                }
             }
         }
+        throw new ApiFailure("189 接口重定向次数过多，已停止请求");
     }
 
     /**
@@ -499,7 +521,7 @@ public final class ApiShareSession implements ShareBrowser {
     private static JsonObject data(JsonObject json) {
         JsonObject data = json.getJsonObject("data");
         if (data == null) {
-            throw new ApiFailure(json.getString("msg", "接口没有返回数据"));
+            throw new ApiFailure(redact(json.getString("msg", "接口没有返回数据")));
         }
         return data;
     }
@@ -509,6 +531,7 @@ public final class ApiShareSession implements ShareBrowser {
     }
 
     private static HttpURLConnection connect(String url, String key) throws IOException {
+        requireApiOrigin(url);
         HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
         connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
         connection.setReadTimeout(READ_TIMEOUT_MS);
@@ -516,6 +539,46 @@ public final class ApiShareSession implements ShareBrowser {
         connection.setRequestProperty("Accept", "application/json");
         connection.setRequestProperty("User-Agent", USER_AGENT);
         return connection;
+    }
+
+    /**
+     * Refuses to attach the key to anything but the configured API origin. Rows come from the server
+     * and are plain strings, so scheme, host and effective port are compared on every request.
+     */
+    private static void requireApiOrigin(String url) throws IOException {
+        if (!sameOrigin(url, ApiSettings.base())) {
+            throw new IOException("已拒绝向非 189 API 域名（" + hostOf(url) + "）发送 API Key");
+        }
+    }
+
+    private static boolean sameOrigin(String left, String right) {
+        if (left == null || right == null) {
+            return false;
+        }
+        try {
+            URL a = new URL(left.trim());
+            URL b = new URL(right.trim());
+            return a.getProtocol().equalsIgnoreCase(b.getProtocol())
+                    && a.getHost().equalsIgnoreCase(b.getHost())
+                    && effectivePort(a) == effectivePort(b);
+        } catch (IOException ex) {
+            return false;
+        }
+    }
+
+    private static int effectivePort(URL url) {
+        if (url.getPort() != -1) {
+            return url.getPort();
+        }
+        return "https".equalsIgnoreCase(url.getProtocol()) ? 443 : 80;
+    }
+
+    private static String hostOf(String url) {
+        try {
+            return new URL(url).getHost();
+        } catch (IOException ex) {
+            return "未知地址";
+        }
     }
 
     /** Expands a relative {@code /d/...} path returned by the API. */

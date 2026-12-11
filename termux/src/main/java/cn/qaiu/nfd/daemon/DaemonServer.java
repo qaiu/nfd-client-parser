@@ -7,8 +7,10 @@ import cn.qaiu.nfd.core.TaskSnapshot;
 import cn.qaiu.nfd.share.ApiSettings;
 import cn.qaiu.nfd.share.AuthStore;
 import cn.qaiu.nfd.share.ParserRuntime;
+import cn.qaiu.nfd.share.ShareBrowser;
 import cn.qaiu.nfd.share.ShareErrors;
 import cn.qaiu.nfd.share.ShareSession;
+import cn.qaiu.nfd.share.ShareSessions;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import io.vertx.core.json.DecodeException;
@@ -279,7 +281,7 @@ final class DaemonServer implements AutoCloseable {
                     direct.url(),
                     direct.headers(),
                     config.effectiveDownloadDir(),
-                    ShareSession.source(link, password, null)));
+                    ShareSession.source(link, password, null, ShareSessions.currentMode())));
             created.add(taskJson(task));
         } else {
             for (int i = 0; i < entries.size(); i++) {
@@ -292,7 +294,7 @@ final class DaemonServer implements AutoCloseable {
                         "",
                         Map.of(),
                         config.effectiveDownloadDir(),
-                        ShareSession.source(link, password, entry)));
+                        ShareSession.source(link, password, entry, ShareSessions.currentMode())));
                 created.add(taskJson(task));
             }
         }
@@ -337,16 +339,29 @@ final class DaemonServer implements AutoCloseable {
         return new JsonObject().put("tasks", list);
     }
 
-    /** Resolves queued and expired tasks through the same cached sessions the listing used. */
+    /**
+     * Resolves queued and expired tasks through the same cached sessions the listing used.
+     *
+     * <p>The mode stored with the task wins over the current setting: a task queued while parsing was
+     * on the device must not hand its share link and password to the hosted API just because the user
+     * enabled it later (or restarted the daemon with it enabled).
+     */
     static LinkRefresher refresher(ShareBackend backend) {
         return task -> {
             Map<String, String> source = task.source();
-            String entry = source.get(ShareSession.SOURCE_ENTRY);
+            String raw = source.get(ShareSession.SOURCE_ENTRY);
+            ShareSession.Entry entry = raw == null || raw.isBlank() ? null : ShareSession.Entry.fromJson(new JsonObject(raw));
+            String mode = source.get(ShareSession.SOURCE_MODE);
             try {
-                ShareSession.DirectLink link = backend.resolve(
-                        source.get(ShareSession.SOURCE_LINK),
-                        source.get(ShareSession.SOURCE_PASSWORD),
-                        entry == null || entry.isBlank() ? null : ShareSession.Entry.fromJson(new JsonObject(entry)));
+                ShareSession.DirectLink link;
+                if (mode == null || mode.isBlank() || mode.equals(ShareSessions.currentMode())) {
+                    link = backend.resolve(source.get(ShareSession.SOURCE_LINK),
+                            source.get(ShareSession.SOURCE_PASSWORD), entry);
+                } else {
+                    ShareBrowser session = ShareSessions.open(source.get(ShareSession.SOURCE_LINK),
+                            source.get(ShareSession.SOURCE_PASSWORD), mode);
+                    link = entry == null ? session.parseDirect() : session.resolve(entry);
+                }
                 return new LinkRefresher.ResolvedLink(link.url(), link.headers());
             } catch (RuntimeException ex) {
                 throw new IllegalStateException(ShareErrors.friendly(ex), ex);
