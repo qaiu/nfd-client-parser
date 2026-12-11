@@ -17,12 +17,16 @@ public final class ShareSessions {
 
     /**
      * Opens a session with a fixed mode ({@link ShareSession#MODE_API} or
-     * {@link ShareSession#MODE_LOCAL}). A blank mode means "use the current setting"; that is how a
-     * queued download is re-resolved with the parser that listed it.
+     * {@link ShareSession#MODE_LOCAL}); this is how a queued download is re-resolved with the parser
+     * that listed it.
+     *
+     * <p>A blank mode means <em>local</em>, not "current": the only callers that leave it blank are
+     * replaying a stored {@code source} map, and tasks stored before the hosted parser existed were
+     * all parsed on the device. Reading it as "current" would send their share links to
+     * {@code 189.qaiu.top} as soon as the user enables the online parser.
      */
     public static ShareBrowser open(String link, String password, String mode) {
-        String target = mode == null || mode.isBlank() ? currentMode() : mode;
-        return ShareSession.MODE_API.equals(target)
+        return ShareSession.MODE_API.equals(mode)
                 ? ApiShareSession.open(link, password)
                 : ShareSession.open(link, password);
     }

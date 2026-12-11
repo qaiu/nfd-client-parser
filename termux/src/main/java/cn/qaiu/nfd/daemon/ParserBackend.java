@@ -1,6 +1,5 @@
 package cn.qaiu.nfd.daemon;
 
-import cn.qaiu.nfd.share.ApiSettings;
 import cn.qaiu.nfd.share.ShareBrowser;
 import cn.qaiu.nfd.share.ShareSession;
 import cn.qaiu.nfd.share.ShareSessions;
@@ -56,8 +55,8 @@ final class ParserBackend implements ShareBackend {
     }
 
     @Override
-    public ShareSession.DirectLink resolve(String link, String password, ShareSession.Entry entry) {
-        ShareBrowser session = session(link, password);
+    public ShareSession.DirectLink resolve(String link, String password, ShareSession.Entry entry, String mode) {
+        ShareBrowser session = session(link, password, mode);
         String type = diagnosticType(session);
         long started = System.nanoTime();
         event("resolve-start " + type);
@@ -85,9 +84,14 @@ final class ParserBackend implements ShareBackend {
     }
 
     private ShareBrowser session(String link, String password) {
+        return session(link, password, ShareSessions.currentMode());
+    }
+
+    private ShareBrowser session(String link, String password, String mode) {
         // The hosted API and the local parser keep different share state, so mode is part of the key.
+        String target = mode == null || mode.isBlank() ? ShareSessions.currentMode() : mode;
         String key = ShareSession.extractUrl(link) + "\n" + (password == null ? "" : password.trim())
-                + "\n" + (ApiSettings.enabled() ? "api" : "local");
+                + "\n" + target;
         long now = System.currentTimeMillis();
         synchronized (sessions) {
             Iterator<Map.Entry<String, Cached>> it = sessions.entrySet().iterator();
@@ -98,7 +102,7 @@ final class ParserBackend implements ShareBackend {
             }
             Cached cached = sessions.get(key);
             if (cached == null) {
-                cached = new Cached(ShareSessions.open(link, password), now);
+                cached = new Cached(ShareSessions.open(link, password, target), now);
                 sessions.put(key, cached);
                 if (sessions.size() > MAX_SESSIONS) {
                     sessions.remove(sessions.keySet().iterator().next());

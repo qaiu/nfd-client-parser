@@ -6,6 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import cn.qaiu.nfd.core.DownloadManager;
+import cn.qaiu.nfd.core.DownloadRequest;
+import cn.qaiu.nfd.core.TaskSnapshot;
+import cn.qaiu.nfd.share.ApiSettings;
 import cn.qaiu.nfd.share.AuthStore;
 import cn.qaiu.nfd.share.ShareSession;
 import com.sun.net.httpserver.HttpServer;
@@ -218,6 +221,50 @@ class DaemonServerTest {
         assertEquals("目录解析失败，已按单文件分享解析", single.json.getString("note"));
     }
 
+    @Test
+    void listingsReportTheParserThatProducedThem() throws Exception {
+        Response listing = call("POST", "/api/list", "{\"link\":\"https://fake.example/s/1\"}", config.token);
+        assertEquals("local", listing.json.getString("mode"),
+                "a listing made without an API key must say it came from the device parser");
+    }
+
+    @Test
+    void tasksStoredWithoutAModeStayOnTheDeviceEvenWithTheApiEnabled() throws Exception {
+        ApiSettings.use(() -> "configured-key");
+        try {
+            ShareSession.Entry entry = ShareSession.Entry.fromJson(
+                    new JsonObject().put("fileName", "a.bin").put("fileId", "f1").put("fileType", "bin")
+                            .put("size", PAYLOAD.length).put("parserUrl", "/v2/redirectUrl/fake/x").put("folder", false));
+            // What an installation upgraded from an older build has on disk: link, password, entry, no mode.
+            Map<String, String> legacy = ShareSession.source("https://fake.example/s/1", "1234", entry,
+                    ShareSession.MODE_LOCAL);
+            assertFalse(legacy.containsKey(ShareSession.SOURCE_MODE));
+            TaskSnapshot queued = downloads.enqueue(new DownloadRequest("a.bin", "", Map.of(),
+                    config.effectiveDownloadDir(), legacy));
+
+            JsonObject task = awaitTask(queued.id(), "COMPLETED");
+            assertArrayEquals(PAYLOAD, Files.readAllBytes(Path.of(task.getString("destination"))));
+            assertEquals(1, resolves.get(), "the on-device backend must resolve the legacy task");
+        } finally {
+            ApiSettings.use(() -> "");
+        }
+    }
+
+    @Test
+    void queueingWithTheModeOfAnApiListingUsesTheHostedParser() throws Exception {
+        JsonArray entries = new JsonArray().add(new JsonObject()
+                .put("fileName", "a.bin").put("fileId", "f1").put("fileType", "bin")
+                .put("size", 1).put("parserUrl", "/v2/redirectUrl/lz/x").put("folder", false));
+        Response queued = call("POST", "/api/tasks", new JsonObject()
+                .put("link", "https://fake.example/s/1").put("mode", ShareSession.MODE_API)
+                .put("entries", entries).encode(), config.token);
+        assertEquals(200, queued.code);
+
+        JsonObject task = awaitTask(queued.json.getJsonArray("created").getJsonObject(0).getString("id"), "FAILED");
+        assertTrue(task.getString("message").contains("API Key"), task.getString("message"));
+        assertEquals(0, resolves.get(), "the on-device backend must not be asked for an api row");
+    }
+
     private static JsonObject provider(JsonObject describe, String type) {
         for (Object item : describe.getJsonArray("providers")) {
             if (((JsonObject) item).getString("type").equals(type)) {
@@ -307,7 +354,10 @@ class DaemonServerTest {
         }
 
         @Override
-        public ShareSession.DirectLink resolve(String link, String password, ShareSession.Entry entry) {
+        public ShareSession.DirectLink resolve(String link, String password, ShareSession.Entry entry, String mode) {
+            if (ShareSession.MODE_API.equals(mode)) {
+                throw new IllegalStateException("请先在「设置 → 在线解析」中填写 API Key");
+            }
             resolves.incrementAndGet();
             String url = "http://127.0.0.1:" + files.getAddress().getPort() + "/f";
             return new ShareSession.DirectLink(url, entry == null ? "direct.bin" : entry.fileName(), Map.of("Referer", "https://fake.example/"));

@@ -143,13 +143,15 @@ class ShareSessionTest {
 
     @Test
     void splitsShareTextFromMobileCloudBlobs() {
+        // Field layout of the 移动云盘 "复制本段信息" blob; the codes are made up so no real share
+        // (and nothing a secret scanner mistakes for a credential) ends up in the repository.
         String text = "链接:  https://yun.139.com/shareweb/#/w/i/2zwSdmVHnC539\n"
-                + "提取码:  sb8r\n"
+                + "提取码:  a1b2\n"
                 + "/*s9Hgcs4UjSpk:/\n"
                 + "复制本段信息，打开「中国移动云盘APP」获取。人人不限速，移动用户免流量！";
 
         assertEquals("https://yun.139.com/shareweb/#/w/i/2zwSdmVHnC539", ShareSession.extractUrl(text));
-        assertEquals("sb8r", ShareSession.extractPassword(text));
+        assertEquals("a1b2", ShareSession.extractPassword(text));
     }
 
     @Test

@@ -185,6 +185,8 @@ class ApiShareSessionTest {
         assertEquals("api", ShareSessions.currentMode());
         assertEquals("local", ShareSessions.open("https://www.ilanzou.com/s/FolderAAA", null,
                 ShareSession.MODE_LOCAL).mode());
+        assertEquals("local", ShareSessions.open("https://www.ilanzou.com/s/FolderAAA", null, null).mode(),
+                "a stored task without a mode was parsed on the device");
     }
 
     @Test

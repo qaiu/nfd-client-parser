@@ -270,8 +270,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val state = mutable.value
         val files = entries.filterNot { it.folder }
         if (files.isEmpty()) return
+        // Queue the rows with the parser that listed them: the user may have switched the setting
+        // while this folder was open, and the rows only mean something to their own parser.
+        val mode = state.levels.lastOrNull { level ->
+            files.any { file -> level.listing.entries.any { it.key == file.key } }
+        }?.listing?.mode.orEmpty()
         launchAction {
-            val tasks = daemon.downloadEntries(state.link.trim(), state.password, files)
+            val tasks = daemon.downloadEntries(state.link.trim(), state.password, files, mode)
             mutable.update { it.copy(tasks = tasks, selected = emptySet(), message = "已加入 ${files.size} 个下载任务") }
         }
     }
@@ -355,7 +360,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             settings.apiKeySet -> "在线解析已开启"
             else -> "请填写 API Key"
         }
-        mutable.update { it.copy(settings = settings, message = message) }
+        // Rows listed by the other parser cannot be downloaded by this one (their parserUrl means
+        // something else); dropping them is safer than letting a tap queue a task that cannot work.
+        val switched = settings.apiMode != (mutable.value.settings?.apiMode ?: false)
+        mutable.update {
+            it.copy(
+                settings = settings,
+                message = if (switched) "$message，已清空当前目录，请重新解析" else message,
+                levels = if (switched) emptyList() else it.levels,
+                selected = if (switched) emptySet() else it.selected,
+            )
+        }
     }
 
     /** [path] blank restores the default (Download/nfd once Termux has storage access). */
