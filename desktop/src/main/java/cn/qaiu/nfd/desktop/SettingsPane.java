@@ -111,7 +111,7 @@ final class SettingsPane extends BorderPane {
 
         TabPane tabs = new TabPane(new Tab("下载位置与连接", downloadScroll),
                 new Tab("在线解析", apiPane(settings, status)),
-                new Tab("网盘账号", accountsPane(auths, status,
+                new Tab("网盘账号", accountsPane(auths,
                         () -> status.info("网盘登录信息已更新，重新解析后生效"))),
                 new Tab("外观", appearancePane(settings)));
         tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
@@ -249,7 +249,7 @@ final class SettingsPane extends BorderPane {
         }
     }
 
-    private static Node accountsPane(AuthStore auths, Ui.StatusBar status, Runnable changed) {
+    private static Node accountsPane(AuthStore auths, Runnable changed) {
         ComboBox<AuthStore.Provider> picker = new ComboBox<>();
         picker.getItems().setAll(AuthStore.PROVIDERS);
         picker.setCellFactory(list -> new ProviderCell(auths));
@@ -264,15 +264,6 @@ final class SettingsPane extends BorderPane {
         Label state = Ui.label("", "muted");
         Map<String, TextInputControl> inputs = new LinkedHashMap<>();
         BorderPane body = new BorderPane();
-        WebLoginView[] web = {null};
-
-        Runnable closeWeb = () -> {
-            if (web[0] != null) {
-                WebLoginView view = web[0];
-                web[0] = null;
-                view.close();
-            }
-        };
 
         Runnable render = () -> {
             AuthStore.Provider provider = picker.getValue();
@@ -309,10 +300,7 @@ final class SettingsPane extends BorderPane {
             }
             state.setText(auths.configured(provider.type()) ? "已配置" : "未配置");
         };
-        picker.valueProperty().addListener((observable, before, after) -> {
-            closeWeb.run();
-            render.run();
-        });
+        picker.valueProperty().addListener((observable, before, after) -> render.run());
 
         Button save = Ui.accent(Ui.button("保存", "保存这个网盘的登录信息", () -> {
             AuthStore.Provider provider = picker.getValue();
@@ -351,15 +339,8 @@ final class SettingsPane extends BorderPane {
         intro.setWrapText(true);
         intro.setMinHeight(Region.USE_PREF_SIZE);
         intro.setPrefWidth(660);
-        intro.managedProperty().bind(intro.visibleProperty());
 
         VBox form = new VBox(10, hint, fields, Ui.row(8, Ui.spacer(), clear, save));
-        form.setPadding(new Insets(0, 0, 12, 0));
-        Runnable showForm = () -> {
-            closeWeb.run();
-            intro.setVisible(true);
-            body.setCenter(form);
-        };
 
         Button webLogin = Ui.accent(Ui.button("网页登录", "在本机打开官网登录页并保存 Cookie 或 Token", () -> {
             AuthStore.Provider provider = picker.getValue();
@@ -370,26 +351,16 @@ final class SettingsPane extends BorderPane {
             if (login == null) {
                 return;
             }
-            closeWeb.run();
-            intro.setVisible(false);
-            web[0] = new WebLoginView(login, provider.name(), credential -> {
-                try {
-                    auths.update(login.type(), Map.of(login.field(), credential));
-                    changed.run();
-                    render.run();
-                    state.setText((auths.configured(provider.type()) ? "已配置" : "未配置") + "，已保存");
-                    showForm.run();
-                } catch (IOException | IllegalArgumentException ex) {
-                    state.setText("保存失败：" + ex.getMessage());
-                    status.error("写入失败：" + ex.getMessage());
-                }
-            }, () -> {
-                web[0] = null;
-                body.setCenter(form);
+            WebLoginView view = new WebLoginView(login, provider.name(), credential -> {
+                auths.update(login.type(), Map.of(login.field(), credential));
+                changed.run();
+                render.run();
+                state.setText("已配置，已保存");
             });
-            body.setCenter(web[0]);
+            view.showInWindow(body.getScene().getWindow(), provider.name());
         }));
-        Button manual = Ui.button("手动填写 Cookie", "粘贴 Cookie、Token 或账号密码", showForm);
+        Button manual = Ui.button("手动填写 Cookie", "粘贴 Cookie、Token 或账号密码",
+                () -> inputs.values().stream().findFirst().ifPresent(Node::requestFocus));
 
         Runnable syncActions = () -> {
             AuthStore.Provider provider = picker.getValue();
@@ -407,12 +378,12 @@ final class SettingsPane extends BorderPane {
 
         picker.getSelectionModel().selectFirst();
         syncActions.run();
-        showForm.run();
 
         VBox header = new VBox(10, intro, Ui.row(8, Ui.label("网盘"), picker, state, webLogin, manual));
         header.setPadding(new Insets(12, 12, 8, 12));
         body.setTop(header);
         form.setPadding(new Insets(0, 12, 12, 12));
+        body.setCenter(form);
         return body;
     }
 

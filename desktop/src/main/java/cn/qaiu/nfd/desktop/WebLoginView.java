@@ -4,6 +4,8 @@ import cn.qaiu.nfd.share.WebLogin;
 import javafx.concurrent.Worker;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
+import javafx.geometry.Rectangle2D;
+import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.TextField;
@@ -14,6 +16,10 @@ import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.scene.web.WebEngine;
 import javafx.scene.web.WebView;
+import javafx.stage.Modality;
+import javafx.stage.Screen;
+import javafx.stage.Stage;
+import javafx.stage.Window;
 
 import java.io.IOException;
 import java.net.CookieHandler;
@@ -21,30 +27,28 @@ import java.net.CookieManager;
 import java.net.CookiePolicy;
 import java.net.URI;
 import java.util.Map;
-import java.util.function.Consumer;
 
 /**
- * In-settings official login page. Cookie capture goes through
+ * Official login page. Cookie capture goes through
  * {@link CookieHandler} so HttpOnly cookies are included; 123 reads
  * {@code localStorage.authorToken} the same way Android does.
  */
 final class WebLoginView extends BorderPane {
 
     private final WebLogin login;
-    private final Consumer<String> onCredential;
-    private final Runnable onClose;
+    private final CredentialSaver credentialSaver;
     private final WebView view = new WebView();
     private final WebEngine engine = view.getEngine();
     private final TextField address = new TextField();
     private final Label error = Ui.label("", "error-text");
     private final CookieHandler previous;
     private final CookieManager cookies;
+    private Stage window;
     private boolean closed;
 
-    WebLoginView(WebLogin login, String name, Consumer<String> onCredential, Runnable onClose) {
+    WebLoginView(WebLogin login, String name, CredentialSaver credentialSaver) {
         this.login = login;
-        this.onCredential = onCredential;
-        this.onClose = onClose;
+        this.credentialSaver = credentialSaver;
 
         previous = CookieHandler.getDefault();
         cookies = new CookieManager(null, CookiePolicy.ACCEPT_ALL);
@@ -104,11 +108,45 @@ final class WebLoginView extends BorderPane {
         setCenter(view);
         setBottom(hint);
         getStyleClass().add("web-login");
+    }
 
+    void showInWindow(Window owner, String name) {
+        Rectangle2D bounds = Screen.getScreensForRectangle(owner.getX() + owner.getWidth() / 2,
+                        owner.getY() + owner.getHeight() / 2, 1, 1).stream()
+                .findFirst().orElseGet(Screen::getPrimary).getVisualBounds();
+        double width = Math.min(1200, bounds.getWidth() - 40);
+        double height = Math.min(850, bounds.getHeight() - 40);
+
+        window = new Stage();
+        window.initOwner(owner);
+        window.initModality(Modality.WINDOW_MODAL);
+        window.setTitle(name + "登录");
+        setStyle(owner.getScene().getRoot().getStyle());
+        Scene scene = new Scene(this);
+        scene.getStylesheets().add(Ui.STYLESHEET);
+        window.setScene(scene);
+        window.setMinWidth(Math.min(640, width));
+        window.setMinHeight(Math.min(480, height));
+        window.setWidth(width);
+        window.setHeight(height);
+        window.setX(bounds.getMinX() + (bounds.getWidth() - width) / 2);
+        window.setY(bounds.getMinY() + (bounds.getHeight() - height) / 2);
+        window.setOnHidden(event -> close());
+
+        // Keep enough of the login page in view on small displays and when the window is resized.
+        view.widthProperty().addListener(observable -> adjustZoom());
+        view.heightProperty().addListener(observable -> adjustZoom());
+        window.show();
         engine.load(login.url());
     }
 
-    void close() {
+    private void adjustZoom() {
+        if (view.getWidth() > 0 && view.getHeight() > 0) {
+            view.setZoom(Math.min(1.0, Math.min(view.getWidth() / 1024, view.getHeight() / 640)));
+        }
+    }
+
+    private void close() {
         if (closed) {
             return;
         }
@@ -122,7 +160,9 @@ final class WebLoginView extends BorderPane {
         if (CookieHandler.getDefault() == cookies) {
             CookieHandler.setDefault(previous);
         }
-        onClose.run();
+        if (window != null) {
+            window.hide();
+        }
     }
 
     private void onLocation(String url) {
@@ -172,7 +212,12 @@ final class WebLoginView extends BorderPane {
             showError("尚未取得登录信息。请完成官网登录后重试。");
             return;
         }
-        onCredential.accept(credential);
+        try {
+            credentialSaver.save(credential);
+            close();
+        } catch (IOException | IllegalArgumentException ex) {
+            showError("保存失败：" + ex.getMessage());
+        }
     }
 
     private void showError(String text) {
@@ -185,5 +230,10 @@ final class WebLoginView extends BorderPane {
         error.setText("");
         error.setVisible(false);
         error.setManaged(false);
+    }
+
+    @FunctionalInterface
+    interface CredentialSaver {
+        void save(String credential) throws IOException;
     }
 }
