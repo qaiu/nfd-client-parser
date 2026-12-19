@@ -26,6 +26,13 @@ public enum WebLogin {
     public static final String PAN123_TOKEN_SCRIPT =
             "location.origin === 'https://yun.123pan.cn' ? localStorage.getItem('authorToken') : null";
 
+    /** Clears the current origin's localStorage and sessionStorage; storage blocked by the page is ignored. */
+    public static final String CLEAR_WEB_STORAGE_SCRIPT =
+            "try { localStorage.clear(); sessionStorage.clear(); } catch (e) {}";
+
+    /** Shown after the "clear login info" button removed the built-in browser's login state. */
+    public static final String WEB_LOGIN_CLEARED_MESSAGE = "已清除内置浏览器登录信息，不影响其他浏览器";
+
     private static final Pattern JWT =
             Pattern.compile("[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+");
     private static final Pattern CHROME_VERSION = Pattern.compile("Chrome/[0-9.]+");

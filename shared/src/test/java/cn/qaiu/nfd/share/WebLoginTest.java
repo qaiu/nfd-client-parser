@@ -55,4 +55,11 @@ class WebLoginTest {
                         + "Chrome/120.0.6099.1 Safari/537.36",
                 WebLogin.desktopChromeUserAgent("Mozilla/5.0 Chrome/120.0.6099.1 Safari/537.36"));
     }
+
+    @Test
+    void clearsOnlyBrowserStorageScriptAndReportsIt() {
+        assertEquals("try { localStorage.clear(); sessionStorage.clear(); } catch (e) {}",
+                WebLogin.CLEAR_WEB_STORAGE_SCRIPT);
+        assertEquals("已清除内置浏览器登录信息，不影响其他浏览器", WebLogin.WEB_LOGIN_CLEARED_MESSAGE);
+    }
 }

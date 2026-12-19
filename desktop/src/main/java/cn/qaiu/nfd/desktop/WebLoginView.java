@@ -41,9 +41,14 @@ final class WebLoginView extends BorderPane {
     private final WebEngine engine = view.getEngine();
     private final TextField address = new TextField();
     private final Label error = Ui.label("", "error-text");
+    private final Label hint;
+    private final String defaultHint;
     private final CookieHandler previous;
     private final CookieManager cookies;
     private Stage window;
+    private boolean clearing;
+    private boolean reloadAfterClear;
+    private boolean clearLoadStarted;
     private boolean closed;
 
     WebLoginView(WebLogin login, String name, CredentialSaver credentialSaver) {
@@ -66,6 +71,10 @@ final class WebLoginView extends BorderPane {
             if (closed) {
                 return;
             }
+            if (clearing) {
+                onClearLoadState(state);
+                return;
+            }
             if (state == Worker.State.FAILED) {
                 Throwable failure = engine.getLoadWorker().getException();
                 showError("页面加载失败" + (failure == null || failure.getMessage() == null
@@ -78,8 +87,10 @@ final class WebLoginView extends BorderPane {
         title.setMaxWidth(Double.MAX_VALUE);
         title.setAlignment(Pos.CENTER);
         HBox.setHgrow(title, Priority.ALWAYS);
+        Button clearButton = Ui.button("清除登录信息",
+                "只清除本窗口内置浏览器的 Cookie 和本地存储，不退出网盘账号，不影响其他浏览器", this::clearLoginInfo);
         Button saveButton = Ui.accent(Ui.button("保存登录", "从已登录的网盘主页读取 Cookie 或 Token", this::save));
-        HBox toolbar = Ui.row(8, close, title, saveButton);
+        HBox toolbar = Ui.row(8, close, title, clearButton, saveButton);
         toolbar.getStyleClass().add("web-login-toolbar");
 
         address.setEditable(false);
@@ -92,11 +103,12 @@ final class WebLoginView extends BorderPane {
         error.setVisible(false);
 
         String credentialLabel = "token".equals(login.field()) ? "Token" : "Cookie";
-        Label hint = Ui.label("登录完成后回到网盘主页，点「保存登录」即可自动获取 " + credentialLabel + "。", "muted");
+        hint = Ui.label("登录完成后回到网盘主页，点「保存登录」即可自动获取 " + credentialLabel + "。", "muted");
         hint.setWrapText(true);
         hint.setMinHeight(Region.USE_PREF_SIZE);
         hint.setMaxWidth(Double.MAX_VALUE);
         hint.setPadding(new Insets(8, 12, 8, 12));
+        defaultHint = hint.getText();
 
         view.setMinHeight(200);
         view.setContextMenuEnabled(true);
@@ -165,6 +177,79 @@ final class WebLoginView extends BorderPane {
         }
     }
 
+    /**
+     * Clears only this window's built-in browser login state: its in-memory cookies and the page's
+     * localStorage/sessionStorage. It never calls a provider logout endpoint, so sessions in other
+     * browsers stay valid, and credentials saved in settings are untouched.
+     *
+     * <p>123 keeps its token in {@code localStorage} of {@code https://yun.123pan.cn}, which a script
+     * can only reach while that origin is loaded. The login URL is therefore loaded first with scripts
+     * disabled, so the site cannot redirect away before storage is cleared; storage is cleared once
+     * that document is ready, and the page is then reloaded with scripts enabled.
+     */
+    private void clearLoginInfo() {
+        if (closed || clearing) {
+            return;
+        }
+        clearing = true;
+        reloadAfterClear = false;
+        clearLoadStarted = false;
+        clearError();
+        cookies.getCookieStore().removeAll();
+        clearPageStorage();
+        engine.setJavaScriptEnabled(false);
+        engine.load(login.url());
+    }
+
+    private void onClearLoadState(Worker.State state) {
+        if (state == Worker.State.RUNNING || state == Worker.State.SCHEDULED) {
+            clearLoadStarted = true;
+            return;
+        }
+        if (!clearLoadStarted) {
+            // Cancellation of the page that was loading before the clear started.
+            return;
+        }
+        clearLoadStarted = false;
+        if (reloadAfterClear) {
+            finishClearing(state != Worker.State.FAILED);
+            return;
+        }
+        if (state == Worker.State.SUCCEEDED && login.canRead(engine.getLocation())) {
+            engine.setJavaScriptEnabled(true);
+            clearPageStorage();
+            reloadAfterClear = true;
+            engine.reload();
+            return;
+        }
+        // Failed, cancelled, or redirected away from the drive origin: nothing more can be cleared here.
+        finishClearing(state != Worker.State.FAILED);
+    }
+
+    private void finishClearing(boolean loaded) {
+        clearing = false;
+        reloadAfterClear = false;
+        engine.setJavaScriptEnabled(true);
+        if (loaded) {
+            hint.setText(WebLogin.WEB_LOGIN_CLEARED_MESSAGE);
+        } else {
+            Throwable failure = engine.getLoadWorker().getException();
+            showError("页面加载失败" + (failure == null || failure.getMessage() == null
+                    ? "。" : "：" + failure.getMessage()));
+        }
+    }
+
+    private void clearPageStorage() {
+        if (!login.allowsNavigation(engine.getLocation())) {
+            return;
+        }
+        try {
+            engine.executeScript(WebLogin.CLEAR_WEB_STORAGE_SCRIPT);
+        } catch (RuntimeException ignored) {
+            // No document is loaded yet, or scripts are unavailable on this page.
+        }
+    }
+
     private void onLocation(String url) {
         if (url == null || url.isBlank() || "about:blank".equals(url)) {
             return;
@@ -183,6 +268,7 @@ final class WebLoginView extends BorderPane {
             return;
         }
         clearError();
+        hint.setText(defaultHint);
         if ("token".equals(login.field())) {
             Object value;
             try {

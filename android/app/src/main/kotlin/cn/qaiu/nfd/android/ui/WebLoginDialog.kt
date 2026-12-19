@@ -4,10 +4,12 @@ import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,7 +23,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -71,6 +75,24 @@ private val chromeVersion = Regex("Chrome/[0-9.]+")
 internal fun pan123Token(value: String): String? =
     value.trim().removePrefix("Bearer ").takeIf { it.length <= 8192 && jwt.matches(it) }
 
+internal const val WEB_LOGIN_CLEARED_MESSAGE = "已清除内置浏览器登录信息，不影响其他浏览器"
+
+/**
+ * 123 serves its desktop layout (min-width 1200px) to desktop browsers, which collapses to a blank
+ * main area in a phone-width WebView after login. Use a mobile Chrome UA for 123 only; Quark and UC
+ * keep the desktop UA. The `; wv` marker is dropped so sites do not treat the page as an embedded WebView.
+ */
+internal fun webLoginUserAgent(login: WebLogin, defaultUserAgent: String?): String {
+    val chrome = defaultUserAgent?.let { chromeVersion.find(it)?.value } ?: "Chrome/131.0.0.0"
+    return if (login == WebLogin.PAN123) {
+        "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) $chrome Mobile Safari/537.36"
+    } else {
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) $chrome Safari/537.36"
+    }
+}
+
+private val barButtonPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+
 @Composable
 internal fun WebLoginDialog(
     name: String,
@@ -81,11 +103,40 @@ internal fun WebLoginDialog(
     var web by remember(login) { mutableStateOf<WebView?>(null) }
     var error by remember(login) { mutableStateOf("") }
     var saving by remember(login) { mutableStateOf(false) }
+    var notice by remember(login) { mutableStateOf("") }
+    var clearing by remember(login) { mutableStateOf(false) }
 
     fun goBack() {
         if (saving) return
         val view = web
         if (view?.canGoBack() == true) view.goBack() else onDismiss()
+    }
+
+    // Clears only this app's built-in WebView state. Never calls a provider logout endpoint,
+    // so sessions in other browsers stay valid, and saved account credentials are untouched.
+    fun clearLoginInfo() {
+        val view = web ?: return
+        if (saving || clearing) return
+        clearing = true
+        error = ""
+        notice = ""
+        val jar = CookieManager.getInstance()
+        jar.removeAllCookies {
+            jar.flush()
+            view.post {
+                if (web !== view) {
+                    clearing = false
+                    return@post
+                }
+                WebStorage.getInstance().deleteAllData()
+                view.clearCache(true)
+                view.clearHistory()
+                view.stopLoading()
+                view.loadUrl(login.url)
+                clearing = false
+                notice = WEB_LOGIN_CLEARED_MESSAGE
+            }
+        }
     }
 
     fun save(view: WebView, credential: String?) {
@@ -113,10 +164,25 @@ internal fun WebLoginDialog(
         BackHandler { goBack() }
         Surface(Modifier.fillMaxSize()) {
             Column {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-                    TextButton(onClick = onDismiss, enabled = !saving) { Text("关闭") }
-                    Text(name, Modifier.weight(1f).padding(top = 12.dp))
-                    TextButton(enabled = !saving && web != null, onClick = {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = onDismiss, enabled = !saving, contentPadding = barButtonPadding) {
+                        Text("关闭", maxLines = 1, softWrap = false)
+                    }
+                    Text(
+                        name,
+                        Modifier.weight(1f).padding(horizontal = 4.dp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    TextButton(
+                        enabled = !saving && !clearing && web != null,
+                        onClick = ::clearLoginInfo,
+                        contentPadding = barButtonPadding,
+                    ) { Text("清除登录", maxLines = 1, softWrap = false) }
+                    TextButton(enabled = !saving && !clearing && web != null, contentPadding = barButtonPadding, onClick = {
                         val view = web ?: return@TextButton
                         if (!login.canRead(view.url)) {
                             error = "请先完成登录并回到网盘主页。"
@@ -124,6 +190,7 @@ internal fun WebLoginDialog(
                         }
                         saving = true
                         error = ""
+                        notice = ""
                         if (login.field == "cookie") {
                             val jar = CookieManager.getInstance()
                             val cookie = jar.getCookie(login.url)?.takeIf(login::hasSession)
@@ -137,7 +204,10 @@ internal fun WebLoginDialog(
                                 save(view, token?.let(::pan123Token))
                             }
                         }
-                    }) { Text(if (saving) "保存中…" else "保存登录") }
+                    }) { Text(if (saving) "保存中…" else "保存登录", maxLines = 1, softWrap = false) }
+                }
+                if (notice.isNotEmpty()) {
+                    Text(notice, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (error.isNotEmpty()) {
                     Text(error, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error)
@@ -151,8 +221,7 @@ internal fun WebLoginDialog(
                             settings.allowFileAccess = false
                             settings.allowContentAccess = false
                             settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                            val chrome = chromeVersion.find(settings.userAgentString)?.value ?: "Chrome/131.0.0.0"
-                            settings.userAgentString = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) $chrome Safari/537.36"
+                            settings.userAgentString = webLoginUserAgent(login, settings.userAgentString)
                             settings.useWideViewPort = true
                             settings.loadWithOverviewMode = true
                             settings.builtInZoomControls = true
