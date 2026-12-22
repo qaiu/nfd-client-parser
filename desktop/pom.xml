@@ -12,11 +12,11 @@
     <description>JavaFX client for netdisk-fast-download share links</description>
 
     <properties>
-        <revision>0.3.10</revision>
+        <revision>0.3.11</revision>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <maven.compiler.release>17</maven.compiler.release>
         <!-- Desktop parser pin. Bump this when a newer cn.qaiu:parser is published. -->
-        <parser.version>10.2.7</parser.version>
+        <parser.version>10.2.8</parser.version>
         <!-- 21.0.12+ also ships linux-aarch64 natives. -->
         <javafx.version>21.0.13</javafx.version>
         <junit.version>5.11.4</junit.version>

@@ -13,6 +13,17 @@ public final class ShareErrors {
     private static final Pattern JSON_MESSAGE =
             Pattern.compile("\"(?:message|msg|info|errmsg|error_msg)\"\\s*:\\s*\"([^\"]{1,120})\"");
     private static final int MAX_LENGTH = 160;
+    /**
+     * Links echoed in error messages. Their query string (for example a password parameter) says
+     * nothing about why parsing failed, so it is dropped before the message is classified.
+     */
+    private static final Pattern URL = Pattern.compile("(?i)https?(?::|%3a)(?:/|%2f){2}[^\\s\"'<>]+");
+    /** A password query parameter outside a recognisable URL, e.g. {@code url=x&pwd=...}. */
+    private static final Pattern PASSWORD_QUERY =
+            Pattern.compile("(?i)(?<=[?&])(?:pwd|password|passwd)(?:=|%3d)[^&\\s\"'<>]*");
+    /** Wording such as 不能据此判断分享已失效 says the share may well still be valid. */
+    private static final Pattern NOT_EXPIRED_EVIDENCE = Pattern.compile(
+            "(?:不能|无法|不足以|不可|不要|未必|不一定)[^，。；;,.\\n]{0,8}?(?:判断|说明|认为|确定|代表|表示|意味着)[^，。；;,.\\n]{0,8}?失效");
 
     private ShareErrors() {
     }
@@ -30,7 +41,7 @@ public final class ShareErrors {
             String message = api.getMessage() == null ? "" : api.getMessage().trim();
             return message.isEmpty() ? "在线解析失败" : message;
         }
-        String all = collectMessages(error);
+        String all = withoutLinkParameters(collectMessages(error));
         String lower = all.toLowerCase(Locale.ROOT);
         if (has(error, UnknownHostException.class) || lower.contains("failed to resolve") || lower.contains("unknownhost")) {
             return "网络不可用或无法解析网盘域名";
@@ -56,14 +67,28 @@ public final class ShareErrors {
         if (all.contains("密码") || all.contains("提取码") || lower.contains("pwd") || lower.contains("password")) {
             return "提取码错误或缺少提取码" + (detail.isEmpty() ? "" : "：" + detail);
         }
-        if (all.contains("不存在") || all.contains("取消") || all.contains("失效") || all.contains("过期")
-                || all.contains("违规") || all.contains("删除")) {
+        String expiry = NOT_EXPIRED_EVIDENCE.matcher(all).replaceAll(" ");
+        if (expiry.contains("不存在") || expiry.contains("取消") || expiry.contains("失效") || expiry.contains("过期")
+                || expiry.contains("违规") || expiry.contains("删除")) {
             return "分享已失效" + (detail.isEmpty() ? "" : "：" + detail);
         }
         if (!detail.isEmpty()) {
             return "解析失败：" + detail;
         }
         return "解析失败：" + shorten(rootMessage(error));
+    }
+
+    static String withoutLinkParameters(String text) {
+        String stripped = URL.matcher(text).replaceAll(match -> {
+            String url = match.group();
+            int query = url.indexOf('?');
+            int encoded = url.toLowerCase(Locale.ROOT).indexOf("%3f");
+            if (query < 0 || (encoded >= 0 && encoded < query)) {
+                query = encoded;
+            }
+            return query < 0 ? url : url.substring(0, query);
+        });
+        return PASSWORD_QUERY.matcher(stripped).replaceAll(" ");
     }
 
     private static String providerMessage(String all) {

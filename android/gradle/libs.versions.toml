@@ -1,7 +1,7 @@
 [versions]
 # Same parser artifact as the desktop client. It runs inside Termux's OpenJDK, not in ART,
 # so the stale cn.qaiu:parser-android artifact is no longer needed.
-parser = "10.2.7"
+parser = "10.2.8"
 junit = "5.11.4"
 okhttp = "5.2.0"
 xz = "1.11"

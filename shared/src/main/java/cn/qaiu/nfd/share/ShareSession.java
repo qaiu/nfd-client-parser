@@ -215,9 +215,11 @@ public final class ShareSession implements ShareBrowser {
     static RuntimeException bothFailed(RuntimeException listError, RuntimeException fileError) {
         String list = ShareErrors.friendly(listError);
         String file = ShareErrors.friendly(fileError);
-        String listRaw = String.valueOf(listError.getMessage());
-        String fileRaw = String.valueOf(fileError.getMessage());
-        if (listRaw.contains("文件分享") || list.equals(file)) {
+        // Compare what the parser actually said, including causes: the friendly text folds
+        // different failures into the same sentence and would hide one of them.
+        String listRaw = rawMessages(listError);
+        String fileRaw = rawMessages(fileError);
+        if (listRaw.contains("文件分享") || sameFailure(listError, fileError)) {
             return fileError;
         }
         if (fileRaw.contains("目录分享")) {
@@ -226,6 +228,32 @@ public final class ShareSession implements ShareBrowser {
         ParseFailure failure = new ParseFailure("目录解析：" + list + "；按单文件解析：" + file, listError);
         failure.addSuppressed(fileError);
         return failure;
+    }
+
+    /** Messages of an error and its causes, joined; the raw text before {@link ShareErrors#friendly}. */
+    private static String rawMessages(Throwable error) {
+        StringBuilder out = new StringBuilder();
+        Throwable current = error;
+        int depth = 0;
+        while (current != null && depth++ < 10) {
+            if (current.getMessage() != null) {
+                out.append(current.getMessage()).append('\n');
+            }
+            if (current.getCause() == current) {
+                break;
+            }
+            current = current.getCause();
+        }
+        return out.toString().replaceAll("\\s+", " ").trim();
+    }
+
+    /** True when both attempts failed for the same reason, judged on their raw messages and types. */
+    private static boolean sameFailure(RuntimeException listError, RuntimeException fileError) {
+        String listRaw = rawMessages(listError);
+        if (!listRaw.isEmpty() || !rawMessages(fileError).isEmpty()) {
+            return listRaw.equals(rawMessages(fileError));
+        }
+        return listError.getClass() == fileError.getClass();
     }
 
     private static String fileNameFromUrl(String url) {
