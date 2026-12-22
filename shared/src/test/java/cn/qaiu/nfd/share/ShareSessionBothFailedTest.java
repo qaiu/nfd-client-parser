@@ -9,7 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ShareSessionBothFailedTest {
 
-    private static String passwordQuery(String value) {
+    private static String querySuffix(String value) {
         return "?" + "pwd" + "=" + value;
     }
 
@@ -67,7 +67,7 @@ class ShareSessionBothFailedTest {
         assertSame(needsCode, ShareSession.bothFailed(wrapped, needsCode));
 
         RuntimeException folderBlocked = new RuntimeException("蓝奏云返回了访问风控页 https://example.lanzou.invalid/b00x"
-                + passwordQuery("abcd"));
+                + querySuffix("abcd"));
         RuntimeException folderShare = new RuntimeException("该链接为蓝奏云目录分享，请使用目录解析接口");
         assertSame(folderBlocked, ShareSession.bothFailed(folderBlocked, folderShare));
     }
