@@ -41,6 +41,19 @@ class FormatsTest {
     }
 
     @Test
+    void resolvesRelativeFoldersWithoutLeavingTheDownloadDir() {
+        java.nio.file.Path base = java.nio.file.Path.of("dl");
+        assertEquals(base, Formats.resolveBelow(base, null));
+        assertEquals(base, Formats.resolveBelow(base, "  "));
+        assertEquals(base.resolve("a").resolve("b"), Formats.resolveBelow(base, "a/b"));
+        assertEquals(base.resolve("a").resolve("b"), Formats.resolveBelow(base, "a\\b"));
+        assertEquals(base.resolve("sub_一"), Formats.resolveBelow(base, "sub:一"));
+        assertEquals(base.resolve("x"), Formats.resolveBelow(base, "../../x"), "parent segments must not escape");
+        assertEquals(base.resolve("x"), Formats.resolveBelow(base, "/x"));
+        assertEquals(base.resolve("C_").resolve("x"), Formats.resolveBelow(base, "C:\\x"));
+    }
+
+    @Test
     void prefersServerNameOnlyWhenTheListedNameIsTruncated() {
         assertTrue(TransferRunner.betterName("", "a.zip"));
         assertTrue(TransferRunner.betterName("download", "a.zip"));

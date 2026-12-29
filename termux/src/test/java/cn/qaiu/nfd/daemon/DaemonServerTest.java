@@ -122,25 +122,53 @@ class DaemonServerTest {
 
         Response inside = call("POST", "/api/list",
                 new JsonObject().put("link", "https://fake.example/s/1").put("folder", folder).encode(), config.token);
-        assertEquals("inner.bin", inside.json.getJsonArray("entries").getJsonObject(0).getString("fileName"));
+        JsonArray insideEntries = inside.json.getJsonArray("entries");
+        assertEquals(2, insideEntries.size());
+        assertEquals("sub", insideEntries.getJsonObject(0).getString("fileName"));
+        assertEquals("inner.bin", insideEntries.getJsonObject(1).getString("fileName"));
 
         Response queued = call("POST", "/api/tasks",
                 new JsonObject().put("link", "https://fake.example/s/1").put("password", "1234").put("entries", entries).encode(),
                 config.token);
         assertEquals(200, queued.code);
-        assertEquals(1, queued.json.getJsonArray("created").size(), "folders are skipped");
-        String id = queued.json.getJsonArray("created").getJsonObject(0).getString("id");
+        JsonArray created = queued.json.getJsonArray("created");
+        assertEquals(3, created.size(), "a folder row expands into every file below it");
 
-        JsonObject task = awaitTask(id, "COMPLETED");
-        assertArrayEquals(PAYLOAD, Files.readAllBytes(Path.of(task.getString("destination"))));
-        assertEquals(home.resolve("dl").resolve("a.bin").toString(), task.getString("destination"));
-        assertEquals("https://fake.example/s/1", task.getString("link"));
-        assertFalse(task.encode().contains("1234"), "password must not leak into task listings");
-        assertEquals(1, resolves.get());
+        JsonObject plain = awaitTask(taskNamed(created, "a.bin").getString("id"), "COMPLETED");
+        assertEquals(home.resolve("dl").resolve("a.bin").toString(), plain.getString("destination"));
+        assertEquals("", plain.getString("relativeDir"));
+        assertEquals("https://fake.example/s/1", plain.getString("link"));
 
-        Response removed = call("POST", "/api/tasks/" + id + "/remove", "{\"deleteFile\":true}", config.token);
-        assertTrue(removed.json.getJsonArray("tasks").isEmpty());
-        assertFalse(Files.exists(Path.of(task.getString("destination"))));
+        JsonObject inner = awaitTask(taskNamed(created, "inner.bin").getString("id"), "COMPLETED");
+        assertArrayEquals(PAYLOAD, Files.readAllBytes(Path.of(inner.getString("destination"))));
+        assertEquals(home.resolve("dl").resolve("docs").resolve("inner.bin").toString(), inner.getString("destination"));
+        assertEquals("docs", inner.getString("relativeDir"));
+
+        JsonObject deep = awaitTask(taskNamed(created, "deep.bin").getString("id"), "COMPLETED");
+        assertEquals(home.resolve("dl").resolve("docs").resolve("sub").resolve("deep.bin").toString(),
+                deep.getString("destination"));
+        assertEquals("docs/sub", deep.getString("relativeDir"));
+        assertEquals("https://fake.example/s/1", deep.getString("link"));
+        assertFalse(deep.encode().contains("1234"), "password must not leak into task listings");
+        assertEquals(3, resolves.get());
+
+        Response removed = call("POST", "/api/tasks/" + inner.getString("id") + "/remove", "{\"deleteFile\":true}", config.token);
+        assertEquals(2, removed.json.getJsonArray("tasks").size());
+        assertFalse(Files.exists(Path.of(inner.getString("destination"))));
+    }
+
+    @Test
+    void folderExpansionFailureLeavesTheQueueUntouched() throws Exception {
+        // "broken" makes the fake backend fail while listing a folder below the root.
+        JsonArray entries = new JsonArray().add(new JsonObject()
+                .put("fileName", "docs").put("fileId", "d1").put("fileType", "folder")
+                .put("parserUrl", "/v2/getFileList?dirId=d1").put("folder", true));
+        Response queued = call("POST", "/api/tasks", new JsonObject()
+                .put("link", "https://fake.example/s/broken").put("entries", entries).encode(), config.token);
+        assertEquals(422, queued.code);
+        assertEquals("解析失败：文件夹打不开", queued.json.getString("error"));
+        assertEquals(0, call("GET", "/api/tasks", null, config.token).json.getJsonArray("tasks").size(),
+                "no task may be queued when a folder cannot be listed");
     }
 
     @Test
@@ -265,6 +293,16 @@ class DaemonServerTest {
         assertEquals(0, resolves.get(), "the on-device backend must not be asked for an api row");
     }
 
+    private static JsonObject taskNamed(JsonArray tasks, String fileName) {
+        for (Object item : tasks) {
+            JsonObject task = (JsonObject) item;
+            if (fileName.equals(task.getString("fileName"))) {
+                return task;
+            }
+        }
+        throw new AssertionError("missing task " + fileName);
+    }
+
     private static JsonObject provider(JsonObject describe, String type) {
         for (Object item : describe.getJsonArray("providers")) {
             if (((JsonObject) item).getString("type").equals(type)) {
@@ -324,6 +362,7 @@ class DaemonServerTest {
 
     private final class FakeBackend implements ShareBackend {
         private final ShareSession.Entry folder = new ShareSession.Entry("docs", "d1", "folder", -1, "", "/v2/getFileList?dirId=d1", true);
+        private final ShareSession.Entry subFolder = new ShareSession.Entry("sub", "d2", "folder", -1, "", "/v2/getFileList?dirId=d2", true);
         private final ShareSession.Entry file = new ShareSession.Entry("a.bin", "f1", "bin", PAYLOAD.length, "", "/v2/redirectUrl/fake/x", false);
 
         @Override
@@ -336,8 +375,17 @@ class DaemonServerTest {
             if (link.contains("gone")) {
                 throw new RuntimeException("fake - 解析异常: {\"status\":404,\"message\":\"分享不存在\"}");
             }
+            if (link.contains("broken") && dir != null) {
+                throw new RuntimeException("文件夹打不开");
+            }
             if (dir != null) {
-                return listing(List.of(new ShareSession.Entry("inner.bin", "f2", "bin", 1, "", "/v2/redirectUrl/fake/y", false)), 1, false, null);
+                if ("sub".equals(dir.fileName())) {
+                    return listing(List.of(new ShareSession.Entry("deep.bin", "f3", "bin", PAYLOAD.length, "", "/v2/redirectUrl/fake/z", false)),
+                            1, false, null);
+                }
+                return listing(List.of(subFolder,
+                        new ShareSession.Entry("inner.bin", "f2", "bin", PAYLOAD.length, "", "/v2/redirectUrl/fake/y", false)),
+                        1, false, null);
             }
             if (link.contains("paged")) {
                 return page == 1 ? listing(List.of(file), 1, true, "c2") : listing(List.of(folder), page, false, null);

@@ -13,6 +13,15 @@ interface ShareBackend {
     ShareSession.Listing list(String link, String password, ShareSession.Entry folder, int page, String cursor);
 
     /**
+     * Same as {@link #list(String, String, ShareSession.Entry, int, String)} with a fixed parser mode.
+     * Expanding a queued folder must stay on the parser that listed its rows.
+     */
+    default ShareSession.Listing list(String link, String password, ShareSession.Entry folder, int page, String cursor,
+                                      String mode) {
+        return list(link, password, folder, page, cursor);
+    }
+
+    /**
      * Resolves with a fixed parser mode ({@code api} or {@code local}). Stored tasks pass the mode
      * they were queued with, so a setting change never moves their share link to the other parser.
      */

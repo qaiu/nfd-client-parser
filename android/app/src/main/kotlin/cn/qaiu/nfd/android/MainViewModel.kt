@@ -268,16 +268,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun download(entries: List<Entry>) {
         val state = mutable.value
-        val files = entries.filterNot { it.folder }
-        if (files.isEmpty()) return
+        if (entries.isEmpty()) return
         // Queue the rows with the parser that listed them: the user may have switched the setting
         // while this folder was open, and the rows only mean something to their own parser.
+        // Folder rows are passed through: the daemon expands them into files under the same folders.
         val mode = state.levels.lastOrNull { level ->
-            files.any { file -> level.listing.entries.any { it.key == file.key } }
+            entries.any { row -> level.listing.entries.any { it.key == row.key } }
         }?.listing?.mode.orEmpty()
         launchAction {
-            val tasks = daemon.downloadEntries(state.link.trim(), state.password, files, mode)
-            mutable.update { it.copy(tasks = tasks, selected = emptySet(), message = "已加入 ${files.size} 个下载任务") }
+            val before = state.tasks.map { it.id }.toSet()
+            val tasks = daemon.downloadEntries(state.link.trim(), state.password, entries, mode)
+            val added = tasks.count { it.id !in before }
+            val folders = entries.count { it.folder }
+            val text = "已加入 $added 个下载任务" + if (folders > 0) "（含 $folders 个文件夹，按原目录结构保存）" else ""
+            mutable.update { it.copy(tasks = tasks, selected = emptySet(), message = text) }
         }
     }
 
@@ -639,7 +643,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             publishAttempted += task.id
             try {
                 withContext(Dispatchers.IO) {
-                    DownloadFolders.copyIntoTree(app, tree, File(task.destination), task.fileName)
+                    DownloadFolders.copyIntoTree(app, tree, File(task.destination), task.fileName, task.relativeDir)
                 }
                 app.prefs.markPublished(task.id)
                 toast("已保存 ${task.fileName} 到所选文件夹")

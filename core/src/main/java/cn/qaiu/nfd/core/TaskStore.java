@@ -35,6 +35,7 @@ final class TaskStore {
         p.setProperty("fileName", nz(task.fileName));
         p.setProperty("url", nz(task.url));
         p.setProperty("directory", task.directory.toString());
+        p.setProperty("relativeDir", nz(task.relativeDir));
         p.setProperty("partPath", task.partPath == null ? "" : task.partPath.toString());
         p.setProperty("destination", nz(task.destination));
         p.setProperty("status", task.status.name());
@@ -123,7 +124,8 @@ final class TaskStore {
             }
         }
         try {
-            Task task = new Task(id, Paths.get(directory), source, Long.parseLong(p.getProperty("createdAt", "0")));
+            Task task = new Task(id, Paths.get(directory), p.getProperty("relativeDir", ""), source,
+                    Long.parseLong(p.getProperty("createdAt", "0")));
             task.fileName = p.getProperty("fileName", "");
             task.url = url;
             task.headers = Map.copyOf(headers);

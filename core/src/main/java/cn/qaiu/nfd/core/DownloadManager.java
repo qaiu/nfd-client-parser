@@ -57,7 +57,12 @@ public final class DownloadManager implements AutoCloseable {
     }
 
     public TaskSnapshot enqueue(DownloadRequest request) {
-        Task task = new Task(UUID.randomUUID().toString(), request.directory(), request.source(), System.currentTimeMillis());
+        // Folder downloads land in <directory>/<relativeDir>; the stored directory already includes it,
+        // so resume, unique names and the platform "open" action all see the real target folder.
+        Path directory = request.targetDirectory();
+        String relativeDir = request.directory().relativize(directory).toString().replace('\\', '/');
+        Task task = new Task(UUID.randomUUID().toString(), directory, relativeDir, request.source(),
+                System.currentTimeMillis());
         task.fileName = request.fileName();
         task.url = request.url();
         task.headers = request.headers();

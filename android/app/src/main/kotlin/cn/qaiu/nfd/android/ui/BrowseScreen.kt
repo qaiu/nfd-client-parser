@@ -146,18 +146,23 @@ fun BrowseScreen(state: UiState, viewModel: MainViewModel) {
                 }
             }
         }
-        val files = level.listing.entries.filterNot { it.folder }
-        if (files.isNotEmpty()) {
+        val all = level.listing.entries
+        if (all.isNotEmpty()) {
+            val files = all.filterNot { it.folder }
+            val folders = all.size - files.size
+            val more = if (level.listing.hasMore) "+" else ""
+            val folderNote = if (folders > 0) "（含 $folders 个文件夹）" else ""
             Surface(tonalElevation = 3.dp) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        "已选 ${state.selected.size} / ${files.size}" + if (level.listing.hasMore) "+" else "",
+                        "已选 ${state.selected.size} / ${files.size}$more$folderNote",
                         modifier = Modifier.weight(1f),
                     )
-                    OutlinedButton(onClick = { viewModel.download(files) }, enabled = online) { Text(if (level.listing.hasMore) "下载已加载" else "全部下载") }
+                    // 全部下载 sends folder rows too; the daemon expands them into files under the same folder names.
+                    OutlinedButton(onClick = { viewModel.download(all) }, enabled = online) { Text(if (level.listing.hasMore) "下载已加载" else "全部下载") }
                     Spacer(Modifier.width(8.dp))
                     Button(onClick = viewModel::downloadSelected, enabled = online && state.selected.isNotEmpty()) { Text("下载选中") }
                 }
@@ -183,6 +188,7 @@ private fun EntryRow(entry: Entry, selected: Boolean, viewModel: MainViewModel) 
             Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (entry.folder) {
+            TextButton(onClick = { viewModel.download(listOf(entry)) }) { Text("下载") }
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "打开")
         } else {
             Checkbox(checked = selected, onCheckedChange = { viewModel.toggle(entry) })

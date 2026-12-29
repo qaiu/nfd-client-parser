@@ -67,6 +67,26 @@ public final class Formats {
         return truncateUtf8(cleaned);
     }
 
+    /**
+     * Resolves a relative folder path below {@code base}, sending every segment through
+     * {@link #safeFileName}. Separators, {@code "."} and {@code ".."} can never leave {@code base}:
+     * empty and dot segments are dropped, and anything a filesystem rejects becomes an underscore.
+     */
+    public static Path resolveBelow(Path base, String relativeDir) {
+        if (relativeDir == null || relativeDir.isBlank()) {
+            return base;
+        }
+        Path out = base;
+        for (String segment : relativeDir.split("[/\\\\]+")) {
+            String trimmed = segment.trim();
+            if (trimmed.isEmpty() || trimmed.equals(".") || trimmed.equals("..")) {
+                continue;
+            }
+            out = out.resolve(safeFileName(trimmed));
+        }
+        return out;
+    }
+
     /** Returns {@code dir/name}, or {@code dir/name (n).ext} when that file already exists. */
     public static Path uniqueTarget(Path dir, String name) {
         String safe = safeFileName(name);

@@ -7,6 +7,7 @@ import cn.qaiu.nfd.share.ShareBrowser;
 import cn.qaiu.nfd.share.ShareErrors;
 import cn.qaiu.nfd.share.ShareSession;
 import cn.qaiu.nfd.share.ShareSessions;
+import cn.qaiu.nfd.share.ShareTree;
 import javafx.application.Platform;
 import cn.qaiu.nfd.core.FileKind;
 import javafx.beans.property.ReadOnlyObjectWrapper;
@@ -44,6 +45,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.function.Consumer;
@@ -125,7 +127,7 @@ final class BrowsePane extends VBox {
 
         configureTable();
         selectedButton = Ui.accent(Ui.button("下载所选", "Ctrl/Shift 可多选", this::downloadSelected));
-        allButton = Ui.button("全部下载", "下载当前目录里的全部文件（不含子文件夹）", this::downloadAll);
+        allButton = Ui.button("全部下载", "下载当前目录里的全部文件和子文件夹，按网盘里的目录结构保存", this::downloadAll);
         moreButton = Ui.button("加载更多", "这个目录还有更多文件，获取下一页", this::loadMore);
         moreButton.setVisible(false);
         moreButton.managedProperty().bind(moreButton.visibleProperty());
@@ -384,22 +386,61 @@ final class BrowsePane extends VBox {
             return;
         }
         Path dir = downloadDir.get();
-        List<DownloadRequest> requests = new ArrayList<>();
-        int skipped = 0;
-        for (ShareSession.Entry entry : picked) {
-            if (entry.folder()) {
-                skipped++;
-                continue;
+        ShareBrowser owner = session;
+        String shareLink = link;
+        String sharePassword = password;
+        String mode = owner.mode();
+        List<ShareSession.Entry> rows = new ArrayList<>(picked);
+        if (rows.stream().noneMatch(ShareSession.Entry::folder)) {
+            // Files only: the URL is resolved when the task starts, so queued links cannot expire
+            // while waiting. The mode comes from the session that listed the row, not the setting.
+            List<DownloadRequest> requests = new ArrayList<>(rows.size());
+            for (ShareSession.Entry entry : rows) {
+                requests.add(new DownloadRequest(entry.fileName(), "", Map.of(), dir,
+                        ShareSession.source(shareLink, sharePassword, entry, mode)));
             }
-            // The URL is resolved when the task starts, so queued links cannot expire while waiting.
-            // The mode comes from the session that listed the row, not from the current setting.
-            requests.add(new DownloadRequest(entry.fileName(), "", Map.of(), dir,
-                    ShareSession.source(link, password, entry, session.mode())));
-        }
-        if (!requests.isEmpty()) {
             enqueue.accept(requests);
+            status.info("已加入 " + requests.size() + " 个下载");
+            return;
         }
-        status.info("已加入 " + requests.size() + " 个下载" + (skipped > 0 ? "，跳过 " + skipped + " 个文件夹（请进入后下载）" : ""));
+        // Folder expansion talks to the netdisk, so it runs off the UI thread. It deliberately skips
+        // run(): browsing to another folder must not cancel a download that is already being prepared.
+        status.info("正在展开文件夹…");
+        io.submit(() -> {
+            List<DownloadRequest> requests = new ArrayList<>();
+            List<String> failures = new ArrayList<>();
+            int folders = 0;
+            for (ShareSession.Entry entry : rows) {
+                try {
+                    if (!entry.folder()) {
+                        requests.add(new DownloadRequest(entry.fileName(), "", Map.of(), dir,
+                                ShareSession.source(shareLink, sharePassword, entry, mode)));
+                        continue;
+                    }
+                    folders++;
+                    // Each file keeps its folder path (a/…) so the download recreates the netdisk tree.
+                    for (ShareTree.File file : ShareTree.expand(owner, entry)) {
+                        requests.add(new DownloadRequest(file.entry().fileName(), "", Map.of(), dir,
+                                ShareSession.source(shareLink, sharePassword, file.entry(), mode), file.relativeDir()));
+                    }
+                } catch (RuntimeException ex) {
+                    failures.add(entry.fileName() + "：" + ShareErrors.friendly(ex));
+                }
+            }
+            int folderCount = folders;
+            Platform.runLater(() -> {
+                if (!requests.isEmpty()) {
+                    enqueue.accept(requests);
+                }
+                String added = "已加入 " + requests.size() + " 个下载"
+                        + (folderCount > 0 ? "（含 " + folderCount + " 个文件夹，按原目录结构保存）" : "");
+                if (failures.isEmpty()) {
+                    status.info(added);
+                } else {
+                    status.error(added + "；" + failures.size() + " 个文件夹展开失败：" + String.join("；", failures));
+                }
+            });
+        });
     }
 
     private void downloadDirect() {
@@ -526,11 +567,11 @@ final class BrowsePane extends VBox {
     }
 
     private void updateButtons() {
-        long selectedFiles = table.getSelectionModel().getSelectedItems().stream()
-                .filter(entry -> entry != null && !entry.folder()).count();
-        selectedButton.setText(selectedFiles > 0 ? "下载所选 (" + selectedFiles + ")" : "下载所选");
-        selectedButton.setDisable(selectedFiles == 0);
-        allButton.setDisable(entries.stream().noneMatch(entry -> !entry.folder()));
+        long selected = table.getSelectionModel().getSelectedItems().stream()
+                .filter(Objects::nonNull).count();
+        selectedButton.setText(selected > 0 ? "下载所选 (" + selected + ")" : "下载所选");
+        selectedButton.setDisable(selected == 0);
+        allButton.setDisable(entries.isEmpty());
     }
 
     /** Tooltip that matches the configured parser, so the privacy hint stays accurate. */

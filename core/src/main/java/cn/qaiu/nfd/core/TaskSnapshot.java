@@ -9,6 +9,7 @@ import java.util.Map;
  * @param etaSeconds  -1 when unknown
  * @param resumable   true when the server honours Range requests and the size is known
  * @param destination final file path once completed (or a platform URI after publishing)
+ * @param relativeDir folder path below the download directory, {@code ""} for a flat download
  */
 public record TaskSnapshot(
         String id,
@@ -24,7 +25,8 @@ public record TaskSnapshot(
         String downloadEngine,
         boolean resumable,
         long createdAt,
-        Map<String, String> source) {
+        Map<String, String> source,
+        String relativeDir) {
 
     public double progress() {
         if (status == TaskStatus.COMPLETED) {

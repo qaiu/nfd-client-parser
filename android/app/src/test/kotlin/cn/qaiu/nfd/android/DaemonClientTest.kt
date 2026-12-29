@@ -55,17 +55,19 @@ class DaemonClientTest {
     }
 
     @Test
-    fun downloadsSkipFoldersAndParseTasks() = runBlocking {
+    fun downloadsSendFolderRowsAndParseTasks() = runBlocking {
         server.enqueue(json("""{"tasks":[{"id":"t1","fileName":"a.zip","status":"RUNNING","statusLabel":"下载中",
-            "downloaded":5,"total":10,"progress":0.5,"progressText":"5 B / 10 B","message":"","destination":"","resumable":true,"link":"x"}]}"""))
+            "downloaded":5,"total":10,"progress":0.5,"progressText":"5 B / 10 B","message":"","destination":"","resumable":true,"link":"x","relativeDir":"docs"}]}"""))
         val folder = Entry("docs", "1", "folder", -1, "", "/v2/getFileList?dirId=1", true)
         val file = Entry("a.zip", "2", "zip", 10, "10 B", "/v2/redirectUrl/lz/x", false)
         val tasks = client.downloadEntries("https://pan.example/s/1", "", listOf(folder, file))
         assertEquals(TaskStatus.RUNNING, tasks.single().status)
         assertEquals(0.5, tasks.single().progress)
+        assertEquals("docs", tasks.single().relativeDir)
         val sent = JSONObject(server.takeRequest().body!!.utf8()).getJSONArray("entries")
-        assertEquals(1, sent.length())
-        assertEquals(file, Entry.from(sent.getJSONObject(0)))
+        assertEquals(2, sent.length())
+        assertEquals(folder, Entry.from(sent.getJSONObject(0)))
+        assertEquals(file, Entry.from(sent.getJSONObject(1)))
     }
 
     @Test

@@ -10,6 +10,7 @@ import cn.qaiu.nfd.share.ParserRuntime;
 import cn.qaiu.nfd.share.ShareErrors;
 import cn.qaiu.nfd.share.ShareSession;
 import cn.qaiu.nfd.share.ShareSessions;
+import cn.qaiu.nfd.share.ShareTree;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import io.vertx.core.json.DecodeException;
@@ -23,6 +24,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -290,18 +292,30 @@ final class DaemonServer implements AutoCloseable {
                     ShareSession.source(link, password, null, mode)));
             created.add(taskJson(task));
         } else {
+            // Expand everything first so a failing folder leaves the queue untouched.
+            List<DownloadRequest> requests = new ArrayList<>();
+            ShareTree.FolderLister lister = (folder, page, cursor) ->
+                    backend.list(link, password, folder, page, cursor, mode);
             for (int i = 0; i < entries.size(); i++) {
                 ShareSession.Entry entry = ShareSession.Entry.fromJson(entries.getJsonObject(i));
-                if (entry == null || entry.folder()) {
+                if (entry == null) {
                     continue;
                 }
-                TaskSnapshot task = downloads.enqueue(new DownloadRequest(
-                        entry.fileName(),
-                        "",
-                        Map.of(),
-                        config.effectiveDownloadDir(),
-                        ShareSession.source(link, password, entry, mode)));
-                created.add(taskJson(task));
+                if (!entry.folder()) {
+                    requests.add(new DownloadRequest(entry.fileName(), "", Map.of(),
+                            config.effectiveDownloadDir(), ShareSession.source(link, password, entry, mode)));
+                    continue;
+                }
+                // A folder row downloads every file below it into <download dir>/<folder>/…, keeping
+                // the netdisk's nested structure instead of flattening the files into one directory.
+                for (ShareTree.File file : ShareTree.expand(lister, entry)) {
+                    requests.add(new DownloadRequest(file.entry().fileName(), "", Map.of(),
+                            config.effectiveDownloadDir(),
+                            ShareSession.source(link, password, file.entry(), mode), file.relativeDir()));
+                }
+            }
+            for (DownloadRequest request : requests) {
+                created.add(taskJson(downloads.enqueue(request)));
             }
         }
         return tasks().put("created", created);
@@ -387,6 +401,7 @@ final class DaemonServer implements AutoCloseable {
                 .put("progressText", task.progressText())
                 .put("message", task.message())
                 .put("destination", task.destination())
+                .put("relativeDir", task.relativeDir())
                 .put("connections", task.connections())
                 .put("downloadEngine", task.downloadEngine())
                 .put("resumable", task.resumable())

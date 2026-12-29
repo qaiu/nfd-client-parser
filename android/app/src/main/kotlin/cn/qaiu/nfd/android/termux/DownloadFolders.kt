@@ -61,12 +61,17 @@ object DownloadFolders {
         }
     }
 
-    fun copyIntoTree(context: Context, treeUri: Uri, file: File, fileName: String): Uri {
+    /**
+     * Copies a finished download into the picked folder. [relativeDir] recreates the netdisk folder
+     * path below the tree root (for example `a/b`), so folder downloads keep their structure there too.
+     */
+    fun copyIntoTree(context: Context, treeUri: Uri, file: File, fileName: String, relativeDir: String = ""): Uri {
         val tree = DocumentFile.fromTreeUri(context, treeUri)
             ?: throw IOException("无法打开所选文件夹")
         if (!file.isFile) throw IOException("下载文件不存在")
-        val name = StoragePaths.uniqueDisplayName(tree.listFiles().mapNotNull { it.name }.toSet(), fileName)
-        val target = tree.createFile(mimeOf(fileName), name)
+        val folder = openFolder(tree, relativeDir)
+        val name = StoragePaths.uniqueDisplayName(folder.listFiles().mapNotNull { it.name }.toSet(), fileName)
+        val target = folder.createFile(mimeOf(fileName), name)
             ?: throw IOException("无法在所选文件夹中创建 $name")
         try {
             val output = context.contentResolver.openOutputStream(target.uri, "w")
@@ -78,6 +83,23 @@ object DownloadFolders {
             throw IOException("无法写入所选文件夹", ex)
         }
         return target.uri
+    }
+
+    /** Walks or creates the nested folders of [relativeDir] below [tree], reusing existing ones by name. */
+    private fun openFolder(tree: DocumentFile, relativeDir: String): DocumentFile {
+        if (relativeDir.isBlank()) return tree
+        var folder = tree
+        for (raw in relativeDir.split('/', '\\')) {
+            val name = raw.trim()
+            if (name.isEmpty() || name == "." || name == "..") continue
+            val existing = folder.findFile(name)
+            folder = if (existing != null && existing.isDirectory) {
+                existing
+            } else {
+                folder.createDirectory(name) ?: throw IOException("无法在所选文件夹中创建 $name")
+            }
+        }
+        return folder
     }
 
     fun openIntent(treeUri: Uri): Intent {

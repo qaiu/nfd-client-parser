@@ -128,6 +128,8 @@ data class Task(
     val downloadEngine: String,
     val activeConnections: Int,
     val link: String,
+    /** Folder path below the download directory (`a/b`); blank for a flat download. */
+    val relativeDir: String = "",
 ) {
     companion object {
         fun from(json: JSONObject) = Task(
@@ -145,6 +147,7 @@ data class Task(
             downloadEngine = json.optString("downloadEngine"),
             activeConnections = json.optInt("connections"),
             link = json.optString("link"),
+            relativeDir = json.optString("relativeDir"),
         )
 
         fun listFrom(json: JSONObject): List<Task> = json.optJSONArray("tasks").objects().map(::from)

@@ -31,7 +31,13 @@ final class ParserBackend implements ShareBackend {
 
     @Override
     public ShareSession.Listing list(String link, String password, ShareSession.Entry folder, int page, String cursor) {
-        ShareBrowser session = session(link, password);
+        return list(link, password, folder, page, cursor, ShareSessions.currentMode());
+    }
+
+    @Override
+    public ShareSession.Listing list(String link, String password, ShareSession.Entry folder, int page, String cursor,
+                                     String mode) {
+        ShareBrowser session = session(link, password, mode);
         String type = diagnosticType(session);
         long started = System.nanoTime();
         event("list-start " + type + " " + page);

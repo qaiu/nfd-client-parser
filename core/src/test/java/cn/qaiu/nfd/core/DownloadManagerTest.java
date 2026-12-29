@@ -89,6 +89,37 @@ class DownloadManagerTest {
     }
 
     @Test
+    void folderDownloadsKeepTheirRelativePath() throws Exception {
+        manager = new DownloadManager(options());
+        TaskSnapshot task = manager.enqueue(new DownloadRequest("a.bin", server.url("/file"), Map.of(), dir,
+                Map.of(), "folder a/sub:一"));
+        TaskSnapshot done = awaitStatus(task.id(), TaskStatus.COMPLETED);
+        assertEquals("folder a/sub_一", done.relativeDir());
+        assertEquals(dir.resolve("folder a").resolve("sub_一").resolve("a.bin").toString(), done.destination());
+        assertArrayEquals(TestServer.content(1), Files.readAllBytes(Path.of(done.destination())));
+    }
+
+    @Test
+    void folderTasksSurviveRestart() throws Exception {
+        Path state = dir.resolve("state");
+        server.chunkDelayMillis = 20;
+        manager = new DownloadManager(options().stateDir(state).connections(2));
+        TaskSnapshot task = manager.enqueue(new DownloadRequest("c.bin", server.url("/file"), Map.of(), dir,
+                Map.of(), "a/b"));
+        await(task.id(), s -> s.downloaded() > 150 * 1024);
+        manager.close();
+        server.chunkDelayMillis = 0;
+
+        manager = new DownloadManager(options().stateDir(state));
+        TaskSnapshot restored = manager.get(task.id()).orElseThrow();
+        assertEquals("a/b", restored.relativeDir());
+        manager.resume(task.id());
+        TaskSnapshot done = awaitStatus(task.id(), TaskStatus.COMPLETED);
+        assertEquals(dir.resolve("a").resolve("b").resolve("c.bin").toString(), done.destination());
+        assertArrayEquals(TestServer.content(1), Files.readAllBytes(Path.of(done.destination())));
+    }
+
+    @Test
     void pauseAndResumeKeepsPartialData() throws Exception {
         server.chunkDelayMillis = 20;
         manager = new DownloadManager(options().connections(2));

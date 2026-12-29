@@ -15,6 +15,8 @@ final class Task {
 
     final String id;
     final Path directory;
+    /** Sanitised folder path below the download directory, {@code ""} for a flat download. */
+    final String relativeDir;
     final Map<String, String> source;
     final long createdAt;
 
@@ -51,9 +53,10 @@ final class Task {
     long lastSampleAt;
     long lastSavedAt;
 
-    Task(String id, Path directory, Map<String, String> source, long createdAt) {
+    Task(String id, Path directory, String relativeDir, Map<String, String> source, long createdAt) {
         this.id = id;
         this.directory = directory;
+        this.relativeDir = relativeDir == null ? "" : relativeDir;
         this.source = Map.copyOf(source);
         this.createdAt = createdAt;
     }
@@ -112,7 +115,8 @@ final class Task {
                 aria2 ? "aria2" : partPath == null ? "" : "java",
                 rangeSupported && total > 0,
                 createdAt,
-                source);
+                source,
+                relativeDir);
     }
 
     static final class Segment {

@@ -64,10 +64,11 @@ class DaemonClient(
     /**
      * [mode] is the parser that listed these rows (`api` or `local`, blank when unknown): the daemon
      * re-resolves them with that parser even if the setting changed since the listing.
+     * Folder rows are sent as-is; the daemon expands them into files under the same folder names.
      */
     suspend fun downloadEntries(link: String, password: String, entries: List<Entry>, mode: String = ""): List<Task> {
         val array = JSONArray()
-        entries.filterNot { it.folder }.forEach { array.put(it.toJson()) }
+        entries.forEach { array.put(it.toJson()) }
         val body = share(link, password).put("entries", array)
         if (mode.isNotBlank()) body.put("mode", mode)
         return Task.listFrom(post("/api/tasks", body))
